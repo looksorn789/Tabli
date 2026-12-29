@@ -1,0 +1,163 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/unbounded';
+
+@theme inline {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-logo: 'Unbounded Variable', 'Inter Variable', sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-invert: var(--invert);
+  --color-invert-fg: var(--invert-fg);
+  --color-accent: var(--accent);
+}
+
+:root {
+  --bg: #0a0a0b;
+  --surface: #161618;
+  --surface-2: #242427;
+  --line: #2c2c30;
+  --fg: #f5f5f5;
+  --muted: #a3a3a8;
+  --invert: #ffffff;
+  --invert-fg: #0a0a0b;
+  --accent: #8b5cf6;
+  color-scheme: dark;
+}
+
+:root.light {
+  --bg: #fafafa;
+  --surface: #eeeef0;
+  --surface-2: #ffffff;
+  --line: #d9d9de;
+  --fg: #0a0a0b;
+  --muted: #5d5d64;
+  --invert: #0a0a0b;
+  --invert-fg: #ffffff;
+  --accent: #7c3aed;
+  color-scheme: light;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Film grain over the whole page. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Horizontal swipe rows (filter chips, cards on phones): scroll without showing a scrollbar. */
+.scroll-row {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.scroll-row::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.marquee {
+  animation: marquee 70s linear infinite;
+}
+
+.marquee:hover {
+  animation-play-state: paused;
+}
+
+/* Hero background: drifting color, floating panels, and code that types itself. */
+@keyframes hero-glow {
+  50% {
+    transform: translate(9rem, 5rem) scale(1.2);
+  }
+}
+@keyframes hero-float {
+  50% {
+    transform: translateY(-18px);
+  }
+}
+@keyframes hero-type {
+  0% {
+    transform: scaleX(0);
+  }
+  4%,
+  94% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+.hero-glow {
+  animation: hero-glow 22s ease-in-out infinite;
+}
+.hero-float {
+  animation: hero-float 12s ease-in-out infinite;
+}
+.hero-type {
+  transform-origin: left;
+  animation: hero-type 16s ease-out infinite backwards;
+}
+
+/* Sign-up page stars. */
+@keyframes star-twinkle {
+  50% {
+    opacity: 0.25;
+  }
+}
+.star-twinkle {
+  animation: star-twinkle 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .star-twinkle,
+  .hero-glow,
+  .hero-float,
+  .hero-type {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+  .marquee {
+    animation: none;
+  }
+  .sheet {
+    animation: none !important;
+  }
+}
+
+/* Bottom sheets on phones slide up. */
+.sheet {
+  animation: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}

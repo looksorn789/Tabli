@@ -1,0 +1,11 @@
+{
+  "name": "studio",
+  "private": true,
+  "type": "module",
+  "workspaces": ["web", "api"],
+  "scripts": {
+    "dev": "node dev.mjs",
+    "build": "npm run build -w web",
+    "test": "npm test -w api"
+  }
+}
