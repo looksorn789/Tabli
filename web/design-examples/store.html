@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+body { background: #f7f4ee; color: #23201b }
+nav { padding: 24px 64px; border-bottom: 1px solid #e4ddd0; background: #fffdf9 } nav .links { gap: 36px; color: #5f574b }
+.name { font: 600 26px Georgia, serif; letter-spacing: -.02em }
+main { display: grid; grid-template-columns: 220px 1fr; gap: 48px; padding: 38px 64px }
+h1 { font: 400 46px/1.1 Georgia, serif; letter-spacing: -.025em }
+aside b { display: block; margin: 26px 0 12px; font-size: 14px } aside b:first-child { margin-top: 6px }
+aside label { display: flex; align-items: center; gap: 10px; color: #5f574b; padding: 5px 0 } aside i { width: 17px; height: 17px; border: 1.5px solid #c9bfae; border-radius: 5px } aside i.on { background: #1f4d3d; border-color: #1f4d3d }
+aside em { margin-left: auto; font-style: normal; color: #a4998a; font-size: 13px }
+.sw { width: 28px; height: 28px; border-radius: 50% }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px 20px; margin-top: 26px }
+.pic { height: 244px; border-radius: 18px; display: grid; place-items: end center; padding-bottom: 28px }
+.grid b { display: block; margin-top: 12px; font-size: 15.5px } .grid .p { color: #6d6456 } .see { font-size: 13.5px; font-weight: 600; color: #1f4d3d; border-bottom: 1.5px solid #1f4d3d55 }
+.pill { padding: 9px 16px; border-radius: 99px; border: 1px solid #ddd4c4; background: #fffdf9; font-size: 14px }
+</style>
+<nav class="row between"><span class="name">Your Store</span><div class="row links"><span style="color:#23201b;font-weight:600">Shop</span><span>New in</span><span>Our story</span><span>Visit us</span><span>Contact</span></div><div class="pill row" style="width:230px;gap:10px;color:#8b806f"><svg width="16" height="16" fill="none" stroke="#8b806f" stroke-width="1.8" stroke-linecap="round"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg>Search products</div></nav>
+<main><aside><b>Category</b><div id="cat"></div><b>Color</b><div class="row" style="gap:10px"><span class="sw" style="background:#1f4d3d;outline:2px solid #1f4d3d;outline-offset:3px"></span><span class="sw" style="background:#c96f4a"></span><span class="sw" style="background:#e3b75c"></span><span class="sw" style="background:#7f97a8"></span><span class="sw" style="background:#efe7d8;border:1px solid #d8cdb9"></span></div>
+<b>Price</b><div style="height:4px;border-radius:4px;background:linear-gradient(90deg,#1f4d3d 70%,#ddd4c4 70%);position:relative;margin:16px 0 14px"><span style="position:absolute;left:67%;top:-8px;width:20px;height:20px;border-radius:50%;background:#fff;border:5px solid #1f4d3d"></span></div><div class="row between" style="color:#8b806f;font-size:14px"><span>$10</span><span>$120</span></div></aside>
+<section><div class="row between"><div><h1>For the home</h1><p style="color:#6d6456;margin-top:6px">Made by hand, in small batches.</p></div><div class="row" style="gap:10px"><span class="pill" style="background:#1f4d3d;color:#fff;border-color:#1f4d3d">Featured</span><span class="pill">Newest</span><span class="pill">Price</span></div></div><div class="grid" id="grid"></div></section></main>
+<script>
+cat.innerHTML = [['Vases', 14, 1], ['Mugs and cups', 22, 1], ['Bowls', 9], ['Lamps', 6], ['Plants', 11]].map(([n, c, on]) => `<label><i class="${on ? 'on' : ''}"></i>${n}<em>${c}</em></label>`).join('')
+// Simple pottery, drawn here. `c` is the glaze and `d` its shaded side.
+const g = (id, c, d) => `<defs><linearGradient id="${id}"><stop stop-color="${c}"/><stop offset=".45" stop-color="${c}"/><stop offset="1" stop-color="${d}"/></linearGradient></defs>`
+const sh = '<ellipse cx="70" cy="153" rx="50" ry="6" fill="#0002"/>'
+const art = {
+  vase: (f) => `${sh}<path d="M56 8h28c1 24-3 30 8 46 16 24 18 66-4 98H52C30 120 32 78 48 54c11-16 7-22 8-46z" fill="${f}"/><ellipse cx="70" cy="9" rx="14" ry="4" fill="#0004"/>`,
+  mug: (f) => `${sh}<path d="M100 78c32-6 34 44-2 44" fill="none" stroke="${f}" stroke-width="10"/><path d="M28 62h76v66c0 16-9 24-22 24H50c-13 0-22-8-22-24z" fill="${f}"/><ellipse cx="66" cy="62" rx="38" ry="8" fill="#0003"/>`,
+  bowl: (f) => `${sh}<path d="M10 84h120c0 40-24 62-46 66v4H56v-4C34 146 10 124 10 84z" fill="${f}"/><ellipse cx="70" cy="84" rx="60" ry="11" fill="#0003"/>`,
+  lamp: (f) => `${sh}<path d="M44 14h52l22 60H22z" fill="#fbf1da"/><path d="M44 14h52l22 60H70z" fill="#efdcb4"/><rect x="66" y="74" width="8" height="24" fill="#8a7354"/><path d="M70 92c34 0 40 60 18 60H52c-22 0-16-60 18-60z" fill="${f}"/>`,
+  plant: (f) => `${sh}<g fill="#3d6b4f"><path d="M70 100C40 90 26 60 34 26c26 12 38 42 36 74z"/><path d="M70 100c30-8 46-36 40-68-26 8-40 36-40 68z" fill="#53866a"/><path d="M70 104C58 70 60 34 72 6c14 28 14 66-2 98z" fill="#2f5740"/></g><path d="M38 98h64l-8 54H46z" fill="${f}"/>`,
+  jug: (f) => `${sh}<path d="M94 44c36 0 34 62 0 62" fill="none" stroke="${f}" stroke-width="9"/><path d="M42 22l52-8c-2 26 12 44 12 82 0 34-12 56-30 56H56c-20 0-30-22-30-56 0-38 18-48 16-74z" fill="${f}"/>`,
+}
+grid.innerHTML = [['vase', 'Tall vase', 48, '#2f6b56', '#173b2e', '#e6ecdf'], ['mug', 'Morning mug', 22, '#d98a63', '#a9532f', '#f6e3d6'], ['lamp', 'Table lamp', 96, '#8fa9bb', '#587487', '#e3eaee'], ['plant', 'Potted plant', 34, '#e8dcc6', '#c0ab88', '#efe6d4'],
+  ['bowl', 'Serving bowl', 38, '#ecc56e', '#c08f2d', '#f8eccd'], ['jug', 'Water jug', 42, '#f3ead9', '#cdbb9b', '#dfe5d8'], ['vase', 'Clay vase', 44, '#d07a54', '#93452a', '#f3e0d3'], ['mug', 'Garden mug', 24, '#3e7a64', '#1d4738', '#e1e9e2']]
+  .map(([k, n, p, c, d, bg], i) => `<div><div class="pic" style="background:${bg}"><svg width="166" height="190" viewBox="0 0 140 160">${g('g' + i, c, d)}${art[k](`url(#g${i})`)}</svg></div><b>${n}</b><div class="row between"><span class="p">$${p}</span><span class="see">View details</span></div></div>`).join('')
+</script>

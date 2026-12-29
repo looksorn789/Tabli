@@ -1,0 +1,449 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Tabli website (S3, CloudFront, Lambda running Express, DynamoDB, SES)
+
+Parameters:
+  FromEmail: { Type: String, Description: Verified SES sender }
+  NotifyEmail: { Type: String, Description: Receives new website enquiries }
+  AlertEmail: { Type: String, Description: Receives AWS budget alerts }
+  DomainName: { Type: String, Default: '' }
+  CertificateArn: { Type: String, Default: '', Description: ACM certificate in us-east-1 }
+  WebAclArn: { Type: String, Default: '', Description: Set after choosing a CloudFront flat-rate plan }
+  CustomerPortal: { Type: String, Default: 'off', AllowedValues: ['on', 'off'], Description: Customer accounts and portal }
+  CodesFrom: { Type: String, Default: '', Description: Verified SES identity that sends sign-up codes. deploy.ps1 fills this in }
+  GoogleClientId: { Type: String, Default: '' }
+  GoogleClientSecret: { Type: String, Default: '', NoEcho: true }
+  FacebookAppId: { Type: String, Default: '' }
+  FacebookAppSecret: { Type: String, Default: '', NoEcho: true }
+  MonthlyBudget: { Type: Number, Default: 5, Description: Alert threshold in USD }
+
+Conditions:
+  HasDomain: !Not [!Equals [!Ref DomainName, '']]
+  HasPortal: !Equals [!Ref CustomerPortal, 'on']
+  HasCodesFrom: !And [!Condition HasPortal, !Not [!Equals [!Ref CodesFrom, '']]]
+  HasGoogle: !And [!Condition HasPortal, !Not [!Equals [!Ref GoogleClientId, '']]]
+  HasFacebook: !And [!Condition HasPortal, !Not [!Equals [!Ref FacebookAppId, '']]]
+  HasSocial: !Or [!Condition HasGoogle, !Condition HasFacebook]
+  HasWebAcl: !Not [!Equals [!Ref WebAclArn, '']]
+
+Resources:
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub '${SiteBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+          - Effect: Allow # makes missing pages return 404 rather than 403
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:ListBucket
+            Resource: !GetAtt SiteBucket.Arn
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+
+  OriginAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-site'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        WebACLId: !If [HasWebAcl, !Ref WebAclArn, !Ref AWS::NoValue]
+        DefaultRootObject: index.html
+        Aliases: !If [HasDomain, [!Ref DomainName, !Sub 'www.${DomainName}'], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasDomain
+          - AcmCertificateArn: !Ref CertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt OriginAccess.Id
+            S3OriginConfig: { OriginAccessIdentity: '' }
+          - Id: api
+            DomainName: !Sub '${Api}.execute-api.${AWS::Region}.amazonaws.com'
+            CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] }
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # CachingOptimized
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # SecurityHeaders
+          FunctionAssociations: !If
+            - HasDomain
+            - [{ EventType: viewer-request, FunctionARN: !GetAtt WwwRedirect.FunctionARN }]
+            - !Ref AWS::NoValue
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+        CustomErrorResponses:
+          - { ErrorCode: 404, ResponseCode: 404, ResponsePagePath: /404.html }
+
+  # www.example.com answers too (the certificate covers both), but sends visitors to the bare domain,
+  # so every page has one address.
+  WwwRedirect:
+    Type: AWS::CloudFront::Function
+    Condition: HasDomain
+    Properties:
+      Name: !Sub '${AWS::StackName}-www-redirect'
+      AutoPublish: true
+      FunctionConfig: { Comment: Redirect www to the bare domain, Runtime: cloudfront-js-2.0 }
+      FunctionCode: !Sub |
+        function handler(event) {
+          var req = event.request;
+          if (req.headers.host && req.headers.host.value === 'www.${DomainName}') {
+            var qs = Object.keys(req.querystring).map(function (k) {
+              var v = req.querystring[k].value;
+              return v === '' ? k : k + '=' + v;
+            }).join('&');
+            var location = 'https://${DomainName}' + req.uri + (qs ? '?' + qs : '');
+            return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: location } } };
+          }
+          return req;
+        }
+
+  # Every /api route goes to the one Express app in api/src/app.js.
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: { Name: !Ref AWS::StackName, ProtocolType: HTTP }
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 20 } # limits cost from abuse
+
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: '2.0'
+
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: ANY /api/{proxy+}
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*'
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: api/
+      Handler: src/lambda.handler
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 15
+      Environment:
+        Variables:
+          LEADS_TABLE: !Ref LeadsTable
+          SETTINGS_TABLE: !Ref SettingsTable
+          TICKETS_TABLE: !Ref TicketsTable
+          FROM_EMAIL: !Ref FromEmail
+          NOTIFY_EMAIL: !Ref NotifyEmail
+          ADMIN_PASSWORD_PARAM: !Sub '/${AWS::StackName}/admin-password'
+          WAVE_TOKEN_PARAM: !Sub '/${AWS::StackName}/wave-token'
+          SITE_URL: !If [HasDomain, !Sub 'https://${DomainName}', !Sub 'https://${Distribution.DomainName}']
+          # Customer accounts. Without these, the API answers "not open yet".
+          ACCOUNTS_TABLE: !If [HasPortal, !Ref AccountsTable, !Ref AWS::NoValue]
+          PORTAL_TABLE: !If [HasPortal, !Ref PortalTable, !Ref AWS::NoValue]
+          FILES_BUCKET: !If [HasPortal, !Ref FilesBucket, !Ref AWS::NoValue]
+          SESSION_SECRET_PARAM: !If [HasPortal, !Sub '/${AWS::StackName}/session-secret', !Ref AWS::NoValue]
+          COGNITO_POOL_ID: !If [HasPortal, !Ref UserPool, !Ref AWS::NoValue]
+          COGNITO_CLIENT_ID: !If [HasPortal, !Ref UserPoolClient, !Ref AWS::NoValue]
+          COGNITO_CLIENT_SECRET: !If [HasPortal, !GetAtt UserPoolClient.ClientSecret, !Ref AWS::NoValue]
+          COGNITO_DOMAIN: !If [HasSocial, !Sub 'https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com', !Ref AWS::NoValue]
+          OAUTH_PROVIDERS: !Join [',', [!If [HasGoogle, Google, ''], !If [HasFacebook, Facebook, '']]]
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:Scan, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt LeadsTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt SettingsTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Scan, dynamodb:Query]
+              Resource: [!GetAtt TicketsTable.Arn, !Sub '${TicketsTable.Arn}/index/*']
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/admin-password'
+                - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/wave-token'
+                - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/session-secret'
+            - !If
+              - HasPortal
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt AccountsTable.Arn
+              - !Ref AWS::NoValue
+            - !If
+              - HasPortal
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query]
+                Resource: !GetAtt PortalTable.Arn
+              - !Ref AWS::NoValue
+            - !If
+              - HasPortal
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub '${FilesBucket.Arn}/*'
+              - !Ref AWS::NoValue
+            - !If
+              - HasPortal
+              - Effect: Allow
+                Action: [cognito-idp:AdminInitiateAuth, cognito-idp:AdminGetUser, cognito-idp:AdminDeleteUser, cognito-idp:AdminSetUserPassword]
+                Resource: !GetAtt UserPool.Arn
+              - !Ref AWS::NoValue
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:*'
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ApiFunction}'
+      RetentionInDays: 30
+
+  LeadsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+
+  # Plans, prices and payment details edited on the admin Settings page (one item).
+  SettingsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+
+  # Support tickets. The byLead index lets a future client portal load one client's tickets.
+  TicketsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+        - { AttributeName: leadId, AttributeType: S }
+        - { AttributeName: createdAt, AttributeType: S }
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+      GlobalSecondaryIndexes:
+        - IndexName: byLead
+          KeySchema: [{ AttributeName: leadId, KeyType: HASH }, { AttributeName: createdAt, KeyType: RANGE }]
+          Projection: { ProjectionType: ALL }
+
+  # Customer accounts and logins (see api/src/store.js). Old sessions delete themselves.
+  AccountsTable:
+    Type: AWS::DynamoDB::Table
+    Condition: HasPortal
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      TimeToLiveSpecification: { AttributeName: expires, Enabled: true }
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+
+  # Chat messages and uploaded files' details (see api/src/rows.js).
+  PortalTable:
+    Type: AWS::DynamoDB::Table
+    Condition: HasPortal
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      TimeToLiveSpecification: { AttributeName: expires, Enabled: true }
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }, { AttributeName: sk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }, { AttributeName: sk, KeyType: RANGE }]
+
+  # Files customers upload (see api/src/files.js). Private: only reached through links that last 5 minutes.
+  FilesBucket:
+    Type: AWS::S3::Bucket
+    Condition: HasPortal
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT]
+            AllowedOrigins: [!If [HasDomain, !Sub 'https://${DomainName}', !Sub 'https://${Distribution.DomainName}']]
+            AllowedHeaders: [content-type]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - { Id: unfinished-uploads, Status: Enabled, Prefix: incoming/, ExpirationInDays: 1 }
+
+  # Keeps customers' passwords, emails their codes, and connects to Google and Facebook.
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Condition: HasPortal
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub '${AWS::StackName}-customers'
+      DeletionProtection: ACTIVE
+      UsernameAttributes: [email]
+      UsernameConfiguration: { CaseSensitive: false }
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy: { MinimumLength: 8, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false }
+      AccountRecoverySetting: { RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }] }
+      Schema:
+        - { Name: business, AttributeDataType: String, Mutable: true, StringAttributeConstraints: { MinLength: '0', MaxLength: '120' } }
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your Tabli code
+        # The same design as codeEmail in api/src/email.js.
+        EmailMessage: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Your Tabli code</title></head><body style="margin:0;padding:0;background:#eeecf5;font-family:Inter,-apple-system,''Segoe UI'',Roboto,Helvetica,Arial,sans-serif"><div style="display:none;max-height:0;overflow:hidden">Your code is inside.</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eeecf5"><tr><td align="center" style="padding:28px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;font-family:Inter,-apple-system,''Segoe UI'',Roboto,Helvetica,Arial,sans-serif"><tr><td style="background:#120b2b;background-image:linear-gradient(135deg,#120b2b 35%,#5b21b6);border-radius:24px 24px 0 0;padding:32px 34px 38px"><div style="font-size:24px;line-height:28px;font-weight:800;letter-spacing:-.03em;color:#ffffff">Tabli<span style="color:#a78bfa">.</span></div><div style="padding-top:34px;font-size:13px;line-height:18px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#c4b5fd">Your account</div><h1 style="margin:8px 0 0;font-size:38px;line-height:44px;font-weight:800;letter-spacing:-.03em;color:#ffffff;word-break:break-word">Your Tabli code</h1><div style="padding-top:12px;font-size:17px;line-height:26px;color:#ddd6fe">Use this code to continue on tabli.website.</div></td></tr><tr><td style="background:#ffffff;border-radius:0 0 24px 24px;padding:6px 34px 36px"><div style="padding:26px 0 0"><div style="background:#f6f3ff;border-radius:18px;padding:26px 24px;text-align:center"><div style="font-size:14px;line-height:20px;color:#6b6880">Your code</div><div style="font-size:46px;line-height:56px;font-weight:700;letter-spacing:-.03em;color:#17142b">{####}</div><div style="font-size:14px;line-height:20px;color:#6b6880">Never share it. We won&#8217;t ask you for it.</div></div></div></td></tr><tr><td style="padding:22px 34px;font-size:13px;line-height:20px;color:#6b6880;text-align:center">If you didn&#8217;t ask for this code, you can ignore this email.</td></tr></table></td></tr></table></body></html>'
+      # Codes come from your own address through SES, or from Amazon's (50 a day) until SES is ready.
+      EmailConfiguration: !If
+        - HasCodesFrom
+        - EmailSendingAccount: DEVELOPER
+          From: !Sub 'Tabli <${FromEmail}>'
+          SourceArn: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${CodesFrom}'
+        - EmailSendingAccount: COGNITO_DEFAULT
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: HasPortal
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: true
+      # Only our API can check passwords, not anyone who knows the client id.
+      ExplicitAuthFlows: [ALLOW_ADMIN_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      ReadAttributes: [email, email_verified, given_name, family_name, 'custom:business']
+      WriteAttributes: [email, given_name, family_name, 'custom:business']
+      SupportedIdentityProviders:
+        - COGNITO
+        - !If [HasGoogle, !Ref GoogleProvider, !Ref AWS::NoValue] # Ref gives the provider's name
+        - !If [HasFacebook, !Ref FacebookProvider, !Ref AWS::NoValue]
+      AllowedOAuthFlowsUserPoolClient: !If [HasSocial, true, false]
+      AllowedOAuthFlows: !If [HasSocial, [code], !Ref AWS::NoValue]
+      AllowedOAuthScopes: !If [HasSocial, [openid, email, profile], !Ref AWS::NoValue]
+      CallbackURLs: !If
+        - HasSocial
+        - [!If [HasDomain, !Sub 'https://${DomainName}/api/auth/callback', !Sub 'https://${Distribution.DomainName}/api/auth/callback']]
+        - !Ref AWS::NoValue
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Condition: HasPortal
+    Properties:
+      UserPoolId: !Ref UserPool
+      # Must be unique across all of AWS, so it ends with part of this stack's id.
+      Domain: !Sub ['${AWS::StackName}-${Part}', { Part: !Select [0, !Split ['-', !Select [2, !Split ['/', !Ref AWS::StackId]]]] }]
+
+  GoogleProvider:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Condition: HasGoogle
+    Properties:
+      UserPoolId: !Ref UserPool
+      ProviderName: Google
+      ProviderType: Google
+      ProviderDetails: { client_id: !Ref GoogleClientId, client_secret: !Ref GoogleClientSecret, authorize_scopes: openid email profile }
+      AttributeMapping: { email: email, email_verified: email_verified, given_name: given_name, family_name: family_name }
+
+  FacebookProvider:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Condition: HasFacebook
+    Properties:
+      UserPoolId: !Ref UserPool
+      ProviderName: Facebook
+      ProviderType: Facebook
+      ProviderDetails: { client_id: !Ref FacebookAppId, client_secret: !Ref FacebookAppSecret, authorize_scopes: 'public_profile,email' }
+      AttributeMapping: { email: email, given_name: first_name, family_name: last_name }
+
+  CostAlert:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudget, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  # Google and Facebook ask for this as the allowed redirect address.
+  SocialRedirectUrl:
+    Condition: HasPortal
+    Value: !Sub 'https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/idpresponse'
+  SiteUrl: { Value: !If [HasDomain, !Sub 'https://${DomainName}', !Sub 'https://${Distribution.DomainName}'] }
+  CloudFrontDomain: { Value: !GetAtt Distribution.DomainName }
+  BucketName: { Value: !Ref SiteBucket }
+  DistributionId: { Value: !Ref Distribution }
+  LeadsTableName: { Value: !Ref LeadsTable }
