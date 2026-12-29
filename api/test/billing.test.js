@@ -42,3 +42,9 @@ test('months away between cancelling and restarting aren’t owed', () => {
   const c = client({ launchedOn: '2027-01-20', gaps: [{ from: '2027-02-19', to: '2027-05-01' }] })
   assert.deepEqual(['01', '02', '03', '04', '05'].map((m) => Boolean(monthlyInvoice(c, `2027-${m}`))), [true, false, false, false, true])
 })
+
+test('stages saved twice in a row read as one, and going back to one later still counts', () => {
+  const at = (stage, day, note) => ({ id: `${stage}${day}`, stage, at: `2027-01-${day}T12:00:00Z`, ...(note && { note }) })
+  const read = settle({ status: 'won', progress: [at('kickoff', '01'), at('live', '02'), at('live', '03', 'Hi'), at('building', '04'), at('live', '05')] })
+  assert.deepEqual(read.progress, [at('kickoff', '01'), { ...at('live', '02'), note: 'Hi' }, at('building', '04'), at('live', '05')])
+})

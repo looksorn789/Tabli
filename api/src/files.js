@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { UserError } from './errors.js'
-import { MAX_FILE, MAX_FILES, MAX_TOTAL, fileSize, typeOf } from './limits.js'
+import { COVER_TYPES, MAX_COVER, MAX_FILE, MAX_FILES, MAX_STORED, MAX_TOTAL, fileSize, typeOf } from './limits.js'
 import { getRow, listRows, putRow, removeRow } from './rows.js'
 
 // Files customers upload. The browser sends each one straight to private storage with a link that works once for
@@ -16,7 +16,14 @@ const bucket = () => process.env.FILES_BUCKET
 const group = (leadId) => `files#${leadId}`
 const incoming = (leadId, id) => `incoming/${leadId}/${id}`
 const kept = (leadId, id) => `files/${leadId}/${id}`
-export const viewFile = ({ sk, name, size, type, at }) => ({ id: sk, name, size, type, at })
+// `siteId` is the website it's for. Files from before websites had their own have none: they count as the first one's.
+// `folder` is the path of the folder it's in (see folders.js).
+export const viewFile = ({ sk, name, size, type, at, siteId, folder }) => ({ id: sk, name, size, type, at, siteId, folder })
+// Without characters that could break a name, or make it look like another one.
+// eslint-disable-next-line no-control-regex
+export const cleanName = (name) => (typeof name === 'string' ? name.normalize('NFC').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\]/g, '').trim() : '')
+// Their files, also ones still uploading, but not pictures of websites.
+export const fileRows = async (leadId) => (await listRows(group(leadId))).filter((f) => f.name && !f.cover)
 
 // ---- storage: S3, or a folder on your computer ----
 
@@ -105,18 +112,22 @@ localFiles.get('/:token', claim('GET'), async (req, res) => {
 // ---- what the portal and admin use ----
 
 // Step 1: check the file's name and size, and give the browser a link to upload it to.
-export async function startUpload(leadId, body) {
-  // eslint-disable-next-line no-control-regex
-  const name = typeof body?.name === 'string' ? body.name.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\]/g, '').trim() : ''
+// `cover` is a picture of a website (see below), not one of the customer's files.
+export async function startUpload(leadId, body, { cover = false, siteId, folder } = {}) {
+  const name = cleanName(body?.name)
   const type = typeOf(name)
   if (!name || name.length > 200) throw new UserError(400, 'That file’s name is empty or too long.')
   if (!type) throw new UserError(400, 'You can upload photos, videos, PDFs, and Word, Excel or text files.')
+  if (cover && !COVER_TYPES.includes(type)) throw new UserError(400, 'Choose a JPG, PNG or WebP picture.')
   const size = body.size
   if (!Number.isInteger(size) || size < 1) throw new UserError(400, 'That file is empty.')
-  if (size > MAX_FILE) throw new UserError(400, `Each file can be up to ${fileSize(MAX_FILE)}.`)
-  const used = (await listRows(group(leadId))).reduce((sum, f) => sum + f.size, 0)
-  if (used + size > MAX_TOTAL) throw new UserError(400, `You’ve used your ${fileSize(MAX_TOTAL)} of space. Delete files you no longer need first.`)
-  const row = { pk: group(leadId), sk: randomUUID(), name, size, type, at: new Date().toISOString(), waiting: true, expires: Math.floor(Date.now() / 1000) + 86_400 }
+  const most = cover ? MAX_COVER : MAX_FILE
+  if (size > most) throw new UserError(400, `Each file can be up to ${fileSize(most)}.`)
+  const rows = await listRows(group(leadId))
+  if (rows.length >= MAX_STORED) throw new UserError(400, `You can keep up to ${MAX_STORED.toLocaleString('en-US')} files. Delete some you no longer need first.`)
+  const used = rows.reduce((sum, f) => sum + (f.cover ? 0 : f.size), 0) // your pictures don't use up their space
+  if (!cover && used + size > MAX_TOTAL) throw new UserError(400, `You’ve used your ${fileSize(MAX_TOTAL)} of space. Delete files you no longer need first.`)
+  const row = { pk: group(leadId), sk: randomUUID(), name, size, type, at: new Date().toISOString(), waiting: true, ...(cover && { cover }), ...(siteId && { siteId }), ...(folder && { folder }), expires: Math.floor(Date.now() / 1000) + 86_400 }
   const url = await uploadLink(incoming(leadId, row.sk), row)
   await putRow(row)
   return { file: viewFile(row), upload: { url, headers: { 'content-type': type } } }
@@ -139,7 +150,7 @@ const readyFile = async (leadId, id) => {
   return row
 }
 export const listFiles = async (leadId) =>
-  (await listRows(group(leadId))).filter((f) => !f.waiting).sort((a, b) => (a.at < b.at ? 1 : -1)).map(viewFile)
+  (await fileRows(leadId)).filter((f) => !f.waiting).sort((a, b) => (a.at < b.at ? 1 : -1)).map(viewFile)
 export async function fileLink(leadId, id) {
   const row = await readyFile(leadId, id)
   return downloadLink(kept(leadId, id), row)
@@ -157,4 +168,31 @@ export async function deleteFile(leadId, id) {
 }
 export async function deleteFiles(leadId) {
   for (const row of await listRows(group(leadId))) await deleteFile(leadId, row.sk)
+  for (const row of await listRows(`folders#${leadId}`)) await removeRow(row.pk, row.sk)
+}
+
+// ---- pictures of a website ----
+// Kept with the website's own record (its `pictures` are the files' ids, in order), so they stay when a website moves to
+// another client.
+
+export function startPicture(siteId, body) {
+  if (process.env.AWS_LAMBDA_FUNCTION_NAME && !bucket()) throw new UserError(503, 'Turn on the customer portal first: pictures are kept in its storage.')
+  return startUpload(siteId, body, { cover: true })
+}
+// Returns the picture's id once it has arrived.
+export async function finishPicture(siteId, id) {
+  if (!(await getRow(group(siteId), id))?.cover) throw new UserError(404, 'File not found.')
+  return (await finishUpload(siteId, id)).id
+}
+export async function pictureLinks(site) {
+  const links = await Promise.all(
+    (site.pictures ?? []).map(async (id) => {
+      const row = await getRow(group(site.id), id)
+      return row && !row.waiting ? { id, url: await downloadLink(kept(site.id, id), row) } : null
+    }),
+  )
+  return links.filter(Boolean)
+}
+export async function forgetPicture(siteId, id) {
+  if (await getRow(group(siteId), id)) await deleteFile(siteId, id)
 }

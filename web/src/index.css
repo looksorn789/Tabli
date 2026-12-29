@@ -42,6 +42,15 @@
   color-scheme: light;
 }
 
+/* The client portal's dark colours lean towards purple. */
+:root:not(.light) .portal {
+  --bg: #09090f;
+  --surface: #12111a;
+  --surface-2: #1e1b2b;
+  --line: #292538;
+  --muted: #a9a6b8;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -89,7 +98,8 @@ body::before {
   animation: marquee 70s linear infinite;
 }
 
-.marquee:hover {
+.marquee:hover,
+.marquee:focus-within {
   animation-play-state: paused;
 }
 

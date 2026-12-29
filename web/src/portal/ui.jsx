@@ -9,6 +9,20 @@ const button =
 export const primary = `${button} bg-violet-600 text-white hover:bg-violet-700`
 export const quiet = `${button} bg-surface-2 text-fg hover:bg-line`
 
+// The dashboard's boxes, and a title with an icon for them. `Glow` (art.jsx) can go in their corners.
+export const box = 'relative overflow-hidden rounded-2xl border border-line bg-surface'
+export const Heading = ({ icon: Icon, sub, children }) => (
+  <div className="flex items-center gap-3">
+    <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent/15 text-accent">
+      <Icon className="size-5" />
+    </span>
+    <div>
+      <h2 className="text-lg font-semibold tracking-tight">{children}</h2>
+      {sub && <p className="text-sm text-muted">{sub}</p>}
+    </div>
+  </div>
+)
+
 export function Card({ title, children, action, className = '' }) {
   return (
     <section className={`rounded-3xl border border-line bg-surface p-5 sm:p-6 ${className}`}>

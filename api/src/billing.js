@@ -95,9 +95,17 @@ export function lastDay(lead, on = today()) {
   return addDays(monthsAfter(start, n + 1), -1)
 }
 
+// Moving a website to the stage it's already at isn't a new step: it keeps its first date, with the latest note.
+export const oneEach = (progress) =>
+  progress.reduce((list, p) => {
+    const last = list.at(-1)
+    return last?.stage === p.stage ? [...list.slice(0, -1), { ...last, ...(p.note && { note: p.note }) }] : [...list, p]
+  }, [])
+
 // A cancellation takes effect by itself: from the day after `endsOn`, the client reads as cancelled everywhere.
 // Every lead is passed through here when it's read, so nothing has to run at midnight.
-export function settle(lead, on = today()) {
+export function settle(found, on = today()) {
+  const lead = found?.progress ? { ...found, progress: oneEach(found.progress) } : found
   if (lead?.status !== 'won' || !lead.cancelRequest) return lead
   const endsOn = lead.cancelRequest.endsOn ?? lastDay(lead, dayOf(lead.cancelRequest.at))
   const settled = { ...lead, cancelRequest: { ...lead.cancelRequest, endsOn } }

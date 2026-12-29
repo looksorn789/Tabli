@@ -1,12 +1,14 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { replaceFile } from './replace.js'
 
 // Chat messages and uploaded files' details, as rows in groups. Each row has a group (`pk`) and an id within it
 // (`sk`) that rows are sorted by:
 //   chat#<lead>   one row per message, by time
 //   inbox         one row per conversation: who wrote last, and who has read it
 //   files#<lead>  one row per uploaded file
+//   folders#<lead>  one row per folder they made for them
 // On AWS they're in PORTAL_TABLE; on your computer, api/.data/portal.json.
 //
 // `expires` (seconds since 1970) makes a row vanish: ignored from then on, and later deleted by DynamoDB.
@@ -39,7 +41,7 @@ function changeLocal(edit) {
     const next = edit(await readLocal())
     await mkdir(dirname(localFile()), { recursive: true })
     await writeFile(`${localFile()}.tmp`, JSON.stringify(next, null, 1))
-    await rename(`${localFile()}.tmp`, localFile())
+    await replaceFile(`${localFile()}.tmp`, localFile())
   })
   queue = job.catch(() => {})
   return job

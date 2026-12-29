@@ -108,12 +108,48 @@ export const plans = [
 export const pricingPromo = 'Founding client pricing · limited availability'
 export const pricingNote = 'Build fee paid up front · monthly fee billed in advance · no long-term contract, cancel anytime.'
 
-// Cards in the Portfolio section. Add `image: '/work/name.jpg'` (a screenshot in web/public/work) to show the
-// real site; without one, an outline of that kind of page is drawn. `kind` is 'store', 'dashboard' or 'pricing'.
+// Cards that float by in the Portfolio section. `images` are screenshots in web/public/work: the first is on the card,
+// and all of them are in the gallery behind "View more", where each project with `images` is one of the choices.
+// Pictures 1600 x 760 fill the gallery exactly. `url` adds a link to the website.
+// Without `images`, an outline of that kind of page is drawn. `kind` is 'store', 'dashboard' or 'pricing'.
 export const projects = [
-  { title: 'LMV Sport', tag: 'Online store', kind: 'store' },
+  {
+    title: 'CourseHub',
+    tag: 'Web app · Team project',
+    url: 'https://coursehub.blog',
+    text: 'Where students join course channels, share posts and message classmates.',
+    images: [
+      { src: '/work/coursehub/channel.webp', caption: 'Study group channel' },
+      { src: '/work/coursehub/profile.webp', caption: 'Student profile' },
+      { src: '/work/coursehub/messages.webp', caption: 'Messages' },
+      { src: '/work/coursehub/post.webp', caption: 'A post and its comments' },
+      { src: '/work/coursehub/avatars.webp', caption: 'Avatar picker' },
+      { src: '/work/coursehub/about.webp', caption: 'About section' },
+    ],
+  },
   { title: 'Client dashboard', tag: 'Web app', kind: 'dashboard', framed: true },
+  {
+    title: 'LMV Sport',
+    tag: 'Online store',
+    text: 'A clothing store with filters, a cart and secure checkout.',
+    images: [
+      { src: '/work/lmv-sport/home.webp', caption: 'Home page' },
+      { src: '/work/lmv-sport/shop.webp', caption: 'Shop' },
+      { src: '/work/lmv-sport/cart.webp', caption: 'Cart' },
+      { src: '/work/lmv-sport/checkout.webp', caption: 'Checkout' },
+    ],
+  },
   { title: 'Launch page', tag: 'SaaS pricing', kind: 'pricing' },
+  {
+    title: 'Tabli',
+    tag: 'Our own website',
+    text: 'This website, with customer accounts, plans and live chat.',
+    images: [
+      { src: '/work/tabli/sign-up.webp', caption: 'Sign-up page' },
+      { src: '/work/tabli/pricing.webp', caption: 'Pricing' },
+      { src: '/work/tabli/chat.webp', caption: 'Chat with a customer' },
+    ],
+  },
 ]
 
 export const faqs = [

@@ -65,7 +65,7 @@ function launch(site) {
 }
 
 // `check` asks whether the real website can be shown. With `onOpen` the whole card is a button; `children` go below.
-export function SiteCard({ site, check, onOpen, children }) {
+export function SiteCard({ site, check, getPictures, onOpen, children }) {
   const name = siteName(site)
   const last = site.progress?.at(-1)
   const stage = stageOf(last?.stage)
@@ -90,6 +90,9 @@ export function SiteCard({ site, check, onOpen, children }) {
             caption={!up ? status.label : site.siteStatus === 'live' ? null : (stage?.label ?? 'Coming soon')}
             muted={!up}
             check={up ? check : undefined}
+            pictures={site.pictures}
+            getPictures={getPictures}
+            browse={!onOpen}
           />
         </div>
       </div>

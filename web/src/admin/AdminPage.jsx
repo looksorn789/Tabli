@@ -27,6 +27,7 @@ import Support, { TICKET_SECTIONS } from './Support.jsx'
 import Ticket from './Ticket.jsx'
 import { ALL_SITES } from './Websites.jsx'
 import { call, groupClients, isClient, session, needsYou, notLinked, onClientsPage } from './shared.js'
+import { uploadPicture } from '../upload.js'
 import { loadSettings, setLoadedSettings } from '../useSettings.js'
 
 // Pages in the navigation. Leads, Clients and Support open to show their sections.
@@ -452,6 +453,23 @@ export default function AdminPage() {
   const siteActions = (site) => ({
     ...leadActions(site.id),
     canPreview: async () => (await call(leadPath(site.id, '/preview'), key)).ok,
+    pictures: async () => (await call(leadPath(site.id, '/pictures'), key)).pictures,
+    // One after another, so they stay in the order they were chosen. Throws at the first one that fails.
+    addPictures: async (files, onProgress) => {
+      try {
+        for (const [i, file] of files.entries()) {
+          onProgress(i + 1)
+          const id = await uploadPicture(file, (body) => call(leadPath(site.id, '/pictures'), key, { method: 'POST', body: JSON.stringify(body) }))
+          await call(leadPath(site.id, `/pictures/${id}/done`), key, { method: 'POST', body: '{}' })
+        }
+      } finally {
+        await load(key)
+      }
+    },
+    arrangePictures: async (ids) => {
+      await call(leadPath(site.id, '/pictures'), key, { method: 'PUT', body: JSON.stringify({ ids }) })
+      await load(key)
+    },
     addNote: leadActions(site.clientId ?? site.id).addNote,
     remove: async () => {
       if (await save(leadPath(site.id), 'DELETE', undefined, "Couldn't delete that website")) go('clients', 'all', site.clientId, ALL_SITES)

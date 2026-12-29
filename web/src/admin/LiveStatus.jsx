@@ -16,6 +16,7 @@ export default function LiveStatus({ lead, buildFeePaid, onMove, onOpenChat }) {
   const [stage, setStage] = useState(next.id)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const here = stage === current?.stage // so only the note can change
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr]">
@@ -102,8 +103,8 @@ export default function LiveStatus({ lead, buildFeePaid, onMove, onOpenChat }) {
                   : `This starts the ${REVIEW_DAYS}-day count: monthly billing begins at launch or in ${REVIEW_DAYS} days, whichever comes first.`}
               </p>
             )}
-            <button type="submit" disabled={busy} className="h-11 rounded-xl bg-invert font-medium text-invert-fg disabled:opacity-60">
-              {busy ? 'Saving…' : `Move to "${stageOf(stage)?.label}"`}
+            <button type="submit" disabled={busy || (here && !note.trim())} className="h-11 rounded-xl bg-invert font-medium text-invert-fg disabled:opacity-60">
+              {busy ? 'Saving…' : here ? (note.trim() ? 'Change the note' : 'They’re at this stage now') : `Move to "${stageOf(stage)?.label}"`}
             </button>
           </div>
         </form>

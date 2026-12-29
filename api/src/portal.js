@@ -6,12 +6,15 @@ import { chatUnread, readChat, sendChat } from './chat.js'
 import { UserError } from './errors.js'
 import { websiteName } from './names.js'
 import { TERMS_DATE, needsTerms, termsText } from './billing.js'
-import { deleteFile, fileLink, finishUpload, listFiles, pickFiles, startUpload } from './files.js'
+import { deleteFile, fileLink, finishUpload, listFiles, pickFiles, pictureLinks, startUpload } from './files.js'
+import { changeFile, deleteFolder, listFolders, makeFolder, moveFolder, readPath } from './folders.js'
 import { editLead, getLead } from './leads.js'
 import { notifyCancellation, notifyChat, notifyKept, notifyOrder, notifyTicket, thankForOrder, tryTo } from './notify.js'
 import { cancelOrder, cancelSubscription, keepSubscription, oneTimePaid, openOrder, requestOrder } from './orders.js'
+import { canPreview } from './preview.js'
 import { getSettings } from './settings.js'
 import { allow } from './store.js'
+import { invoicePdf, shownInvoices } from './wave.js'
 import { websitesOf, withContact } from './websites.js'
 import { createTicket, editTicket, listTickets, parseMessage, parseNewTicket } from './tickets.js'
 
@@ -40,6 +43,7 @@ const clientFor = (c) => ({
   priorFees: c.priorFees,
   upgrades: c.upgrades,
   payments: Object.fromEntries(Object.entries(c.payments ?? {}).map(([id, { status, paidOn }]) => [id, { status, paidOn }])),
+  waveInvoices: shownInvoices(c),
   oneTimePaid: oneTimePaid(c),
   wonAt: c.wonAt,
   cancelledAt: c.cancelledAt,
@@ -49,6 +53,7 @@ const clientFor = (c) => ({
   gaps: c.gaps,
   siteStatus: c.siteStatus,
   domain: c.domain,
+  pictures: c.pictures ?? [],
   siteName: websiteName(c),
   needsTerms: needsTerms(c),
   launchedOn: c.launchedOn,
@@ -60,19 +65,21 @@ const clientFor = (c) => ({
 
 async function sendAll(req, res, status = 200) {
   const id = req.client.id
-  const [client, tickets, files, unread] = await Promise.all([getLead(id), listTickets(id), listFiles(id), chatUnread(id)])
+  const [client, tickets, files, folders, unread] = await Promise.all([getLead(id), listTickets(id), listFiles(id), listFolders(id), chatUnread(id)])
   const websites = await websitesOf(client)
   const { firstName, lastName, email } = req.account
-  res.status(status).json({ account: { firstName, lastName, email }, client: clientFor(client), websites: websites.map(clientFor), tickets, files, chatUnread: unread })
+  res.status(status).json({ account: { firstName, lastName, email }, client: clientFor(client), websites: websites.map(clientFor), tickets, files, folders, chatUnread: unread })
 }
 
 portal.get('/', (req, res) => sendAll(req, res))
 
-// Sets req.site: the website this is about, or their first one.
+// Sets req.site: the website this is about, or their first one. req.isHere says whether a file or folder is that one's:
+// ones whose website is gone, or from before they had one, are with the first.
 async function pickWebsite(req, res, next) {
   const websites = await websitesOf(req.client)
   req.site = req.query.website === undefined ? websites[0] : websites.find((s) => s.id === req.query.website)
   if (!req.site) throw new UserError(404, 'Website not found.')
+  req.isHere = ({ siteId }) => (websites.some((s) => s.id === siteId) ? siteId : websites[0].id) === req.site.id
   next()
 }
 const readSite = async (req) => withContact(await getLead(req.site.id), await getLead(req.client.id))
@@ -105,6 +112,12 @@ portal.post('/orders', pickWebsite, async (req, res) => {
 portal.delete('/orders/:id', pickWebsite, async (req, res) => {
   await editLead(req.site.id, (lead) => cancelOrder(lead, req.params.id, 'customer'))
   await sendAll(req, res)
+})
+
+portal.get('/invoices/:id/pdf', pickWebsite, async (req, res) => {
+  await limit(req, 'invoice', 60)
+  const { pdf, number } = await invoicePdf(req.site, req.params.id)
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="Tabli invoice ${String(number).replace(/[^\w-]/g, '')}.pdf"`, 'X-Content-Type-Options': 'nosniff' }).send(pdf)
 })
 
 // Accepting the terms, for a client who didn't order online. Keeps exactly what they agreed to, and the version and time.
@@ -192,21 +205,48 @@ portal.post('/edits', pickWebsite, async (req, res) => {
   await openTicket(req, res, ticket)
 })
 
-portal.post('/files', async (req, res) => {
-  requireActive(await websitesOf(req.client))
-  await limit(req, 'upload', 100)
-  res.status(201).json(await startUpload(req.client.id, req.body))
+portal.post('/files', pickWebsite, async (req, res) => {
+  requireActive([req.site])
+  await limit(req, 'upload', 500) // a folder can have many
+  res.status(201).json(await startUpload(req.client.id, req.body, { siteId: req.site.id, folder: readPath(req.body?.folder) }))
 })
 portal.post('/files/:id/done', async (req, res) => {
   requireActive(await websitesOf(req.client))
   res.json({ file: await finishUpload(req.client.id, req.params.id) })
 })
 portal.get('/files/:id/link', async (req, res) => res.json({ url: await fileLink(req.client.id, req.params.id) }))
+portal.patch('/files/:id', pickWebsite, async (req, res) => {
+  await limit(req, 'organize', 500)
+  await changeFile(req.client.id, req.params.id, req.isHere, req.body)
+  await sendAll(req, res)
+})
 portal.delete('/files/:id', async (req, res) => {
   await deleteFile(req.client.id, req.params.id)
   await sendAll(req, res)
 })
+portal.post('/folders', pickWebsite, async (req, res) => {
+  requireActive([req.site])
+  await limit(req, 'organize', 500)
+  await makeFolder(req.client.id, req.site.id, req.isHere, req.body)
+  await sendAll(req, res, 201)
+})
+portal.patch('/folders', pickWebsite, async (req, res) => {
+  await limit(req, 'organize', 500)
+  await moveFolder(req.client.id, req.isHere, req.body)
+  await sendAll(req, res)
+})
+portal.post('/folders/delete', pickWebsite, async (req, res) => {
+  await limit(req, 'organize', 500)
+  await deleteFolder(req.client.id, req.isHere, req.body)
+  await sendAll(req, res)
+})
 
+// What's on their website's card: the real landing page if it can be shown, then the pictures you uploaded in the admin.
+portal.get('/pictures', pickWebsite, async (req, res) => res.json({ pictures: await pictureLinks(req.site) }))
+portal.get('/preview', pickWebsite, async (req, res) => {
+  await limit(req, 'preview', 60)
+  res.json({ ok: await canPreview(req.site.domain) })
+})
 // ---- Live chat ----
 
 portal.get('/chat', async (req, res) => res.json(await readChat(req.client.id, 'client', req.query)))
