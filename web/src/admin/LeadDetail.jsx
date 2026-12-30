@@ -391,7 +391,7 @@ export default function LeadDetail({ lead, leads, page, site, sections, plans, t
         {current === 'Websites' && (lead.sites.length > 0 || !order) && (
           <Websites client={lead} plans={plans} selected={site} onSelect={onSelectSite} actionsFor={actionsFor} onAdd={() => setAdding({})} onOpenChat={() => onOpenChat(lead)} />
         )}
-        {current === 'Files' && <Files name={lead.name} hasPortal={Boolean(lead.accountId)} actions={actions} />}
+        {current === 'Files' && <Files sites={lead.sites ?? []} name={lead.name} hasPortal={Boolean(lead.accountId)} actions={actions} />}
         {current === 'Support' && (
           <SupportTab lead={lead} plans={plans} tickets={tickets} onOpenTicket={onOpenTicket} onCreateTicket={actions.createTicket} />
         )}

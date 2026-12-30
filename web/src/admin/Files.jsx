@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Paperclip, Trash2 } from 'lucide-react'
 import { fileSize } from '../../../api/src/limits.js'
-import { when } from './shared.js'
+import { siteName, when } from './shared.js'
 
 const open = async (getUrl, id) => {
   try {
@@ -30,7 +30,7 @@ export function FileChips({ files, getUrl }) {
 }
 
 // The Files tab on a client's page.
-export default function Files({ name, hasPortal, actions }) {
+export default function Files({ name, sites, hasPortal, actions }) {
   const [files, setFiles] = useState(null)
   const [error, setError] = useState('')
   const load = () => actions.files().then(setFiles, (err) => setError(err.message))
@@ -44,7 +44,7 @@ export default function Files({ name, hasPortal, actions }) {
       {error && <p role="alert" className="mt-3 text-red-400">{error}</p>}
       {!files && !error && <p className="mt-3 text-muted">Loading…</p>}
       {files?.length === 0 && (
-        <p className="mt-3 text-muted">{hasPortal ? 'Nothing yet. They can upload files under My Website in their portal.' : 'They need a portal account to upload files.'}</p>
+        <p className="mt-3 text-muted">{hasPortal ? 'Nothing yet. They can upload files on their website’s page in their portal.' : 'They need a portal account to upload files.'}</p>
       )}
       <ul className="mt-2">
         {files?.map((f) => (
@@ -52,6 +52,8 @@ export default function Files({ name, hasPortal, actions }) {
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{f.name}</span>
               <span className="text-sm text-muted">
+                {sites.length > 1 && `${siteName(sites.find((s) => s.id === f.siteId) ?? sites[0])} · `}
+                {f.folder && `${f.folder.replaceAll('/', ' / ')} · `}
                 {fileSize(f.size)} · {when.format(new Date(f.at))}
               </span>
             </span>

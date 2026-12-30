@@ -39,6 +39,7 @@ export const QUERIES = {
   accounts: `query ($business: ID!) { business(id: $business) { accounts(page: 1, pageSize: 50, subtypes: [INCOME], isArchived: false) { edges { node { id name } } } } }`,
   productCreate: `mutation ($input: ProductCreateInput!) { productCreate(input: $input) { didSucceed inputErrors { message } product { id } } }`,
   invoices: `query ($business: ID!, $customer: ID!) { business(id: $business) { invoices(page: 1, pageSize: 100, customerId: $customer) { edges { node { id invoiceNumber viewUrl memo total { value } } } } } }`,
+  invoicePdf: `query ($business: ID!, $id: ID!) { business(id: $business) { invoice(id: $id) { pdfUrl } } }`,
   invoiceCreate: `mutation ($input: InvoiceCreateInput!) { invoiceCreate(input: $input) { didSucceed inputErrors { message } invoice { id invoiceNumber viewUrl } } }`,
   invoicePatch: `mutation ($input: InvoicePatchInput!) { invoicePatch(input: $input) { didSucceed inputErrors { message } } }`,
   invoiceMarkSent: `mutation ($input: InvoiceMarkSentInput!) { invoiceMarkSent(input: $input) { didSucceed inputErrors { message } } }`,
@@ -274,6 +275,31 @@ export async function sendInvoice(siteId, id) {
     // An order's next step is waiting for the payment.
     ...(openOrder(lead)?.id === id && invoiceOrder(lead, id, { invoiceNumber: made.number })),
   }))
+}
+
+// What a client sees of a website's Wave invoices: only the number and link of each. An order's shows once you've sent it.
+export function shownInvoices(site) {
+  const early = (key) => site.orders?.some((o) => o.id === key && o.status === 'awaiting_invoice')
+  return Object.fromEntries(Object.entries(site.waveInvoices ?? {}).filter(([key, i]) => i.id && !early(key)).map(([key, { number, url }]) => [key, { key, number, url }]))
+}
+
+// The invoice's PDF from Wave, for the client's portal. `id` is one of `shownInvoices`.
+const MAX_PDF = 4 * 1024 * 1024 // Lambda can't send much more
+export async function invoicePdf(site, id) {
+  if (!Object.hasOwn(shownInvoices(site), id)) throw new UserError(404, 'That invoice has no PDF. Message us and we’ll send you a copy.')
+  const made = site.waveInvoices[id]
+  try {
+    const signal = limit()
+    const business = (await ourBusiness(signal)).id
+    const { pdfUrl } = (await wave('invoicePdf', { business, id: made.id }, signal)).business.invoice
+    const res = await fetch(pdfUrl, { signal }) // the address works by itself, so the token isn't sent along
+    const pdf = Buffer.from(await res.arrayBuffer())
+    if (!res.ok || !pdf.subarray(0, 5).equals(Buffer.from('%PDF-')) || pdf.length > MAX_PDF) throw new Error(`Not a PDF we can send: ${res.status}, ${pdf.length} bytes`)
+    return { pdf, number: made.number }
+  } catch (err) {
+    console.error('Could not get the PDF of Wave invoice', made.number, err.message) // our setup isn't the client's concern
+    throw new UserError(502, 'We couldn’t get that invoice just now. Try again in a minute, or message us for a copy.')
+  }
 }
 
 // Only forgets it here, e.g. after deleting it in Wave.

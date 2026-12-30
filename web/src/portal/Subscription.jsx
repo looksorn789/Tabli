@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowRight, Ban, Check, Clock, CreditCard, Mail } from 'lucide-react'
-import { ADD_ONS, OWNERSHIP, PROMISE, REVIEW_DAYS, billingStart, choosesAddOn, dayOf, lastDay, limitsOf, monthlyInvoice, today } from '../../../api/src/billing.js'
+import { ArrowLeft, ArrowRight, Ban, Check, Clock, CreditCard, Eye, Mail } from 'lucide-react'
+import { ADD_ONS, OWNERSHIP, PROMISE, REVIEW_DAYS, billingStart, choosesAddOn, dayOf, lastDay, limitsOf, today } from '../../../api/src/billing.js'
 import { DesignExample, DesignPicture, DesignViewer } from '../components/Designs.jsx'
 import { Emphasis } from '../components/Sections.jsx'
 import PhoneInput from '../components/PhoneInput.jsx'
 import { DESIGNS, designOf } from '../designs.js'
-import { invoicesFor, money, openOrder, siteName, when } from '../admin/shared.js'
+import { money, openOrder, siteName, when } from '../admin/shared.js'
 import { loadSettings, useSettings } from '../useSettings.js'
+import { InvoiceDialog, Invoices, PaymentInstructions } from './Invoices.jsx'
+import { ChangePlan, PlanCard } from './PlanCards.jsx'
 import { Card, Problem, Row, field, label, primary, quiet, useTask } from './ui.jsx'
 
 const longDay = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' })
@@ -177,7 +179,7 @@ function Review({ plan, plans, client, save, onBack }) {
         <button type="button" onClick={() => onBack()} className="inline-flex h-10 items-center gap-1.5 text-sm font-medium text-muted hover:text-fg">
           <ArrowLeft className="size-4" /> Back to plans
         </button>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">{upgrade ? `Review your upgrade to ${plan.name}` : 'Review your order'}</h1>
+        <h2 className="mt-1 text-2xl font-semibold tracking-tight">{upgrade ? `Review your upgrade to ${plan.name}` : 'Review your order'}</h2>
       </div>
 
       {!upgrade && <Steps at={1} />}
@@ -296,7 +298,8 @@ function Review({ plan, plans, client, save, onBack }) {
 // ---- 2 and 3. Waiting for the invoice, then for the payment ----
 
 
-function OrderStatus({ order, save, payment }) {
+function OrderStatus({ client, order, save, payment }) {
+  const [viewing, setViewing] = useState(false)
   const { busy, error, run } = useTask()
   const invoiced = order.status === 'awaiting_payment'
   const upgrade = order.type === 'upgrade'
@@ -344,6 +347,19 @@ function OrderStatus({ order, save, payment }) {
                 Full instructions
               </a>
             </p>
+            {client.waveInvoices[order.id] && (
+              <button type="button" onClick={() => setViewing(true)} className={`mt-4 ${quiet}`}>
+                <Eye className="size-[18px]" /> View invoice
+              </button>
+            )}
+            {viewing && (
+              <InvoiceDialog
+                client={client}
+                payment={payment}
+                invoice={{ id: order.id, label: upgrade ? `Upgrade to ${order.plan}` : `${order.plan} website setup`, amount: order.oneTime, due: dayOf(order.invoicedAt), state: 'due' }}
+                onClose={() => setViewing(false)}
+              />
+            )}
           </>
         ) : (
           <>
@@ -380,18 +396,17 @@ function OrderStatus({ order, save, payment }) {
   )
 }
 
-// ---- Choosing a plan, or a higher one ----
+// ---- Choosing a first plan ----
 
-function Plans({ plans, client, onChoose }) {
-  const upgrade = client.status === 'won'
+function Plans({ plans, onChoose }) {
   return (
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
       {plans.map((p) => (
-        <section key={p.name} aria-label={p.name} className={`relative flex flex-col overflow-hidden rounded-3xl border bg-surface p-6 transition hover:-translate-y-1 motion-reduce:transform-none ${p.featured && !upgrade ? 'border-accent shadow-xl shadow-violet-600/15' : 'border-line hover:border-accent/50'}`}>
-          {p.featured && !upgrade && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-violet-600/20 to-transparent" />}
+        <section key={p.name} aria-label={p.name} className={`relative flex flex-col overflow-hidden rounded-3xl border bg-surface p-6 transition hover:-translate-y-1 motion-reduce:transform-none ${p.featured ? 'border-accent shadow-xl shadow-violet-600/15' : 'border-line hover:border-accent/50'}`}>
+          {p.featured && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-violet-600/20 to-transparent" />}
           <div className="relative flex items-center justify-between gap-2">
             <h3 className="text-xl font-semibold tracking-tight">{p.name}</h3>
-            {p.featured && !upgrade && <span className="rounded-full bg-accent/15 px-2.5 py-1 text-xs font-medium">{p.featured}</span>}
+            {p.featured && <span className="rounded-full bg-accent/15 px-2.5 py-1 text-xs font-medium">{p.featured}</span>}
           </div>
           <p className="mt-1 text-sm text-muted">{p.for}</p>
           <p className="mt-4">
@@ -399,13 +414,13 @@ function Plans({ plans, client, onChoose }) {
             <span className="text-muted">/month</span>
           </p>
           <p className="mt-1 mb-5 text-sm text-muted">
-            {upgrade ? `+ ${money(Math.max(0, p.build.now - client.oneTimePaid))} one-time difference` : `+ ${money(p.build.now)} one-time setup`}
+            + {money(p.build.now)} one-time setup
           </p>
           <Features features={p.features} />
           {limitsOf(p) && <Limits className="mt-5">{limitsOf(p)}</Limits>}
           <div className="mt-auto pt-6">
             <button type="button" onClick={() => onChoose(p)} className={`w-full ${primary}`}>
-              {upgrade ? `Upgrade to ${p.name}` : `Choose ${p.name}`} <ArrowRight className="size-4" />
+              Choose {p.name} <ArrowRight className="size-4" />
             </button>
           </div>
         </section>
@@ -415,79 +430,6 @@ function Plans({ plans, client, onChoose }) {
 }
 
 // ---- With a plan: what they have, invoices, and cancelling ----
-
-// The next monthly invoice's day, or undefined if there won't be one.
-function nextMonthly(client) {
-  const [year, month] = today().split('-').map(Number)
-  for (let i = 0; i < 12; i++) {
-    const id = new Date(Date.UTC(year, month - 1 + i, 1)).toISOString().slice(0, 7)
-    const due = monthlyInvoice(client, id)?.due
-    if (due > today()) return due
-  }
-}
-
-function Current({ client, plans }) {
-  const active = client.status === 'won'
-  // Clients on the original terms keep what they agreed to then.
-  const limits = active && client.managed && limitsOf(plans.find((p) => p.name === client.plan) ?? { name: client.plan })
-  const next = active && client.monthlyFee != null && nextMonthly(client)
-  return (
-    <Card title="Your plan">
-      <Row label="Plan">{client.plan || 'Not set'}</Row>
-      {client.monthlyFee != null && <Row label="Monthly fee">{money(client.monthlyFee)}/month</Row>}
-      <Row label="Setup paid">{money(client.oneTimePaid)}</Row>
-      <Row label="Status">{!active ? 'Cancelled' : client.cancelRequest ? 'Cancelled, still running' : 'Active'}</Row>
-      {active && client.cancelRequest && <Row label="Last day">{asDate(client.cancelRequest.endsOn)}</Row>}
-      {client.status === 'cancelled' && client.cancelledAt && <Row label="Ended">{asDate(dayOf(client.cancelledAt))}</Row>}
-      {active && !client.cancelRequest && !billingStart(client) && <Row label="Monthly billing">Starts when your website launches</Row>}
-      {next && <Row label={billingStart(client) > today() ? 'First monthly invoice' : 'Next monthly invoice'}>{asDate(next)}</Row>}
-      {!client.launchedOn && client.estimatedLaunch && active && (
-        <>
-          <Row label="Estimated start">{asDate(client.estimatedStart)}</Row>
-          <Row label="Estimated launch">{asDate(client.estimatedLaunch)}</Row>
-        </>
-      )}
-      {limits && <Limits className="mt-3">{limits}</Limits>}
-    </Card>
-  )
-}
-
-const invoiceStyle = {
-  paid: ['Paid', 'bg-emerald-400/15 text-emerald-500'],
-  void: ['Not owed', 'bg-fg/10 text-muted'],
-  overdue: ['Overdue', 'bg-amber-400/15 text-amber-500'],
-  due: ['Due', 'bg-sky-400/15 text-sky-500'],
-}
-
-function Invoices({ client }) {
-  const invoices = invoicesFor(client)
-  if (!invoices.length) return null
-  return (
-    <Card
-      title="Invoices"
-      action={
-        <a href="/pay" target="_blank" rel="noopener" className="text-sm font-medium text-accent hover:underline">
-          How to pay
-        </a>
-      }
-    >
-      <ul>
-        {invoices.map((i) => (
-          <li key={i.id} className="flex items-center justify-between gap-3 border-b border-line py-3 last:border-0">
-            <span className="min-w-0">
-              <span className="block font-medium">{i.id === 'build' ? 'Setup fee' : i.label}</span>
-              <span className="block text-sm text-muted">{i.record?.status === 'paid' ? `Paid ${asDate(i.record.paidOn)}` : `Due ${asDate(i.due)}`}</span>
-            </span>
-            <span className="flex shrink-0 items-center gap-3">
-              <span className="font-semibold tabular-nums">{money(i.amount)}</span>
-              <span className={`w-20 rounded-lg px-2 py-1 text-center text-xs font-medium ${invoiceStyle[i.state][1]}`}>{invoiceStyle[i.state][0]}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  )
-}
 
 function Cancel({ data, client, order, save }) {
   const [open, setOpen] = useState(false)
@@ -559,6 +501,7 @@ function Cancel({ data, client, order, save }) {
   )
 }
 
+// One website's subscription, on its page, or choosing its first plan.
 export default function Subscription({ data, save }) {
   const { client } = data
   const loaded = useSettings()
@@ -590,19 +533,18 @@ export default function Subscription({ data, save }) {
     setChosen(plan)
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
-  const setupSettled = !client.buildFee || ['paid', 'void'].includes(client.payments.build?.status)
-  const higher = settings.plans.filter((p) => p.name !== client.plan && client.monthlyFee != null && p.monthly.now > client.monthlyFee)
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <div>
-        <h1 className="text-3xl font-semibold tracking-tight">My Subscription</h1>
+        <h2 className="text-2xl font-semibold tracking-tight">{client.status !== 'signup' ? 'My Subscription' : order ? 'Your order' : 'Choose your plan'}</h2>
+        {client.status !== 'signup' && <p className="mt-1 text-muted">Manage your plan, view invoices{active && ', and upgrade anytime'}.</p>}
         {client.status === 'signup' && !order && <p className="mt-1 text-muted">Pick a plan. You’ll review everything before you order, and only pay once we send an invoice.</p>}
       </div>
       {client.status === 'signup' && !order && <Steps at={0} />}
       <Problem>{notice}</Problem>
-      {order && <OrderStatus order={order} save={save} payment={settings.payment} />}
-      {client.status === 'signup' && !order && <Plans plans={settings.plans} client={client} onChoose={choose} />}
+      {order && <OrderStatus client={client} order={order} save={save} payment={settings.payment} />}
+      {client.status === 'signup' && !order && <Plans plans={settings.plans} onChoose={choose} />}
       {client.status === 'cancelled' && (
         <p className="rounded-2xl border border-line bg-surface p-5">
           Your subscription is cancelled. Want to come back?{' '}
@@ -613,32 +555,20 @@ export default function Subscription({ data, save }) {
         </p>
       )}
       {client.status !== 'signup' && (
-        <div className="grid items-start gap-6 md:grid-cols-2">
-          <Current client={client} plans={settings.plans} />
-          <Invoices client={client} />
-        </div>
-      )}
-      {active && !order && !client.cancelRequest && higher.length > 0 && (
-        <section aria-labelledby="upgrade">
-          <h2 id="upgrade" className="text-xl font-semibold tracking-tight">
-            Upgrade
-          </h2>
-          <p className="mt-1 mb-4 text-muted">
-            {setupSettled ? 'You only pay the difference from what you’ve already paid.' : 'You can upgrade once your setup invoice is paid.'}
-          </p>
-          {setupSettled && <Plans plans={higher} client={client} onChoose={choose} />}
-        </section>
+        <>
+          <PlanCard client={client} plans={settings.plans} />
+          <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_1fr]">
+            <Invoices client={client} payment={settings.payment} />
+            {active && <ChangePlan client={client} plans={settings.plans} order={order} onChoose={choose} />}
+          </div>
+          <PaymentInstructions payment={settings.payment} />
+        </>
       )}
       {active && (
-        <p className="text-[15px] text-muted">
-          Need another website?{' '}
-          <a href="#support" className="font-medium text-accent hover:underline">
-            Open a support ticket
-          </a>{' '}
-          and we’ll add it to your account.
-        </p>
+        <div id="cancel">
+          <Cancel key={client.cancelRequest ? 'asked' : 'not'} data={data} client={client} order={order} save={save} />
+        </div>
       )}
-      {active && <Cancel key={client.cancelRequest ? 'asked' : 'not'} data={data} client={client} order={order} save={save} />}
     </div>
   )
 }

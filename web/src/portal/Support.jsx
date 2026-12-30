@@ -55,8 +55,8 @@ function NewTicket({ save, onDone, onCancel }) {
   )
 }
 
-function Thread({ ticket, save, back, canUpload }) {
-  const uploads = useUploads()
+function Thread({ ticket, save, back, site }) {
+  const uploads = useUploads(site?.id)
   const [text, setText] = useState('')
   const { busy, error, run } = useTask()
   return (
@@ -95,7 +95,7 @@ function Thread({ ticket, save, back, canUpload }) {
         className="mt-6 flex flex-col gap-3"
       >
         <textarea required maxLength={4000} rows={4} value={text} onChange={(e) => setText(e.target.value)} aria-label="Your reply" placeholder={ticket.status === 'closed' ? 'Reply to open this ticket again…' : 'Write a reply…'} className={`${field} resize-y`} />
-        {canUpload && <FilePicker uploads={uploads} />}
+        {site && <FilePicker uploads={uploads} />}
         <Problem>{error}</Problem>
         <button type="submit" disabled={busy || uploads.busy} className={`${primary} self-end`}>
           {busy ? 'Sending…' : 'Send reply'}
@@ -106,9 +106,13 @@ function Thread({ ticket, save, back, canUpload }) {
 }
 
 export default function Support({ data, go, save, id }) {
-  const [writing, setWriting] = useState(false)
+  const [writing, setWriting] = useState(id === 'new') // #support/new, from the dashboard
   const ticket = data.tickets.find((t) => t.id === id)
-  if (ticket) return <Thread key={id} ticket={ticket} save={save} back={() => go('support')} canUpload={data.websites.some((w) => w.status === 'won')} />
+  if (ticket) {
+    // Files in a reply are for the ticket's website, or another active one if that has ended.
+    const active = data.websites.filter((w) => w.status === 'won')
+    return <Thread key={id} ticket={ticket} save={save} back={() => go('support')} site={active.find((w) => w.id === ticket.siteId) ?? active[0]} />
+  }
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-4">

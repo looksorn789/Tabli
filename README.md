@@ -15,7 +15,7 @@ All the AWS parts are defined in `template.yaml`.
 
 Everything is in `web/src/config.js`: the about text, services, plans and prices, portfolio cards, FAQ and Zelle details. Lines marked `TODO` are placeholders. The production deploy refuses to run until none are left, so placeholder prices or a wrong Zelle number can't go live.
 
-- **Portfolio:** put screenshots in `web/public/work/` and add `image: '/work/name.jpg'` to the project.
+- **Portfolio:** put screenshots in `web/public/work/` and list them under `images` on the project. The first is on its floating card, and all of them are in the "View more" gallery.
 - **Hero photo:** put a photo at `web/public/hero.jpg` and set `heroImage: '/hero.jpg'`. Without one, a drawn code-and-website scene is used.
 
 ## Run it on your computer
@@ -39,7 +39,7 @@ The admin page isn't linked from the site and asks search engines not to list it
 
 ## Customer portal
 
-Customers sign up at `/signup`, log in at `/login`, and use `/portal`: website progress, **My Subscription** (plans, orders, invoices, upgrades, cancelling) and support tickets. Everyone who signs up appears on the admin **Clients** page.
+Customers sign up at `/signup`, log in at `/login`, and use `/portal`: website progress, their websites and support tickets. **Overview** is a dashboard about one website: progress, next step, plan, activity, checklist and quick actions. With several websites, cards on top choose which one, and the bell lists what's waiting on the customer for all of them. Each website's page has its own **My Subscription** (plan, orders, invoices, upgrades, cancelling). Clients can open or download each invoice you made in Wave, as Wave's own PDF; there's no downgrading. Everyone who signs up appears on the admin **Clients** page.
 
 How an order goes:
 
@@ -55,11 +55,13 @@ Upgrades go the same way: the customer pays the new plan's build fee minus what 
 
 **Who owns what:** you own the design and code, and customers keep their domain, logo, text and photos. Clients from before these terms keep the original ones (they own their website, and are billed from the day they signed). Each client's page shows which agreement they're on. The rules are in `api/src/billing.js`, and the wording is in `web/src/legal.js`.
 
-**My Website:** customers describe a change and attach files. It arrives as a support ticket with the files, and you publish the change yourself. Before launch these tickets are **Website content**, which don't count as content updates. Files are on each client's **Files** tab. Customers can upload photos, videos, PDFs and Office files, up to 25 MB each and 500 MB in total (change this in `api/src/limits.js`).
+**My Website:** customers describe a change and attach files. It arrives as a support ticket with the files, and you publish the change yourself. Before launch these tickets are **Website content**, which don't count as content updates. Each website's page also has a **Files** tab, where clients upload files or whole folders and organize them in folders; you aren't emailed about those. In the admin, all files are on the client's **Files** tab, which says which website and folder each is in. Customers can upload photos, videos, PDFs and Office files, up to 25 MB each, 500 MB and 2,000 files in total (change this in `api/src/limits.js`).
+
+Each website has a card with a picture of it on a laptop, which opens into its own page: status, launch, plan, payments, support, latest activity and requests, with tabs for files and its subscription. The picture shows the real website from its address, if that site allows being shown in other pages. To show more pages, for example ones behind a login, choose **Pictures** on the website's page in the admin and add up to 10 screenshots. They come after the landing page: on My Website they scroll like the real site, and the dashboard shows them one at a time.
 
 **Leads and sections:** besides enquiries, you can add leads yourself with **Add lead**; only a name is needed. **+ Section** in the sidebar makes your own groups, such as "San Diego". Drag to reorder them, and choose a lead's section on its page. Deleting a section keeps its leads. The filters above the list can be combined, and the address remembers them.
 
-**Several websites:** a client can have more than one, each with its own plan, invoices, live status and cancellation. Add one on the client's **Websites** tab. In the portal, the customer switches between them at the top of the page. The rules are in `api/src/websites.js`.
+**Several websites:** a client can have more than one, each with its own plan, invoices, live status and cancellation. Add one on the client's **Websites** tab. In the portal, each has its own card under My Websites. The rules are in `api/src/websites.js`.
 
 **Linking a plan to an account:** someone who signs up with the email address you have for them is linked by themselves. If they used another address, their plan shows in red on the Dashboard until you open it and choose their account. If that account already has a website, the plan becomes another one. On the Clients page, a red triangle is a plan with no account, and an orange one is an account with no plan. **Copy sign-up link** on the client's page gives you a link with the right address filled in. The rules are in `api/src/linking.js`.
 

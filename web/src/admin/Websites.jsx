@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, FileText, Globe, Mail, PauseCircle, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, FileText, Globe, Images, Mail, PauseCircle, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { ADD_ONS, billingStart, dayOf, isBilling, lastDay, needsTakingDown, termsAccepted } from '../../../api/src/billing.js'
 import EditForm from './EditForm.jsx'
 import LiveStatus from './LiveStatus.jsx'
 import { OrderHistory, OrderPanel } from './Orders.jsx'
+import Pictures from './Pictures.jsx'
 import { SiteCard } from './SiteCards.jsx'
 import { LATE, buildFeePaid, day, invoiceTotals, invoicesFor, lateness, money, openOrder, siteName, siteStatusOf, stageOf, today, waveInvoiceOf, when } from './shared.js'
 import WaveInvoice from './WaveInvoice.jsx'
@@ -359,6 +360,7 @@ function SiteDetails({ site }) {
 function SitePanel({ site, plans, actions, onOpenChat }) {
   const [tab, setTab] = useState('Details')
   const [editing, setEditing] = useState(false)
+  const [picturesOpen, setPicturesOpen] = useState(false)
   const [invoicesOpen, setInvoicesOpen] = useState(false)
   const unpaid = invoicesFor(site).filter((i) => i.state === 'due' || i.state === 'overdue')
   const order = openOrder(site)
@@ -366,10 +368,14 @@ function SitePanel({ site, plans, actions, onOpenChat }) {
   const extra = Boolean(site.clientId) // not the first website, which is part of the client's own record
   return (
     <section aria-label={name} className="mt-4">
-      <SiteCard site={site} check={actions.canPreview}>
+      <SiteCard site={site} check={actions.canPreview} getPictures={actions.pictures}>
           <button type="button" onClick={() => setEditing(true)} className={primary}>
             <Pencil className="size-4" /> Edit
           </button>
+          <button type="button" onClick={() => setPicturesOpen(true)} className={quiet}>
+            <Images className="size-4" /> Pictures{site.pictures?.length > 0 && ` (${site.pictures.length})`}
+          </button>
+          {picturesOpen && <Pictures site={site} actions={actions} onClose={() => setPicturesOpen(false)} />}
           {site.status === 'cancelled' ? (
             <button type="button" onClick={() => actions.change({ status: 'won' })} className={quiet}>
               Restart subscription
@@ -526,7 +532,7 @@ export default function Websites({ client, plans, selected, onSelect, actionsFor
       <ul aria-label="Websites" className="mt-4 flex flex-col gap-5">
         {sites.map((s) => (
           <li key={s.id}>
-            <SiteCard site={s} check={actionsFor(s).canPreview} onOpen={() => onSelect(s.id)} />
+            <SiteCard site={s} check={actionsFor(s).canPreview} getPictures={actionsFor(s).pictures} onOpen={() => onSelect(s.id)} />
           </li>
         ))}
       </ul>

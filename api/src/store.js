@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { replaceFile } from './replace.js'
 
 // Small key-value records for customer accounts, told apart by the start of their id:
 //   account#<id>      who they are, and which client (lead) they belong to
@@ -58,7 +59,7 @@ export async function change(id, edit) {
       else all[id] = { ...next, id }
       await mkdir(dirname(localFile()), { recursive: true })
       await writeFile(`${localFile()}.tmp`, JSON.stringify(all, null, 1))
-      await rename(`${localFile()}.tmp`, localFile())
+      await replaceFile(`${localFile()}.tmp`, localFile())
       return next && all[id]
     })
     queue = job.catch(() => {})

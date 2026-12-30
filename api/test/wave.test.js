@@ -95,7 +95,7 @@ test('what Wave refuses is passed on, and wrong requests never reach it', async 
   assert.equal((await post(`/leads/${id}/wave/2027-01/send`)).status, 400)
 })
 
-test('emailing an order’s invoice moves the order on, and customers never see Wave’s details', async () => {
+test('emailing an order’s invoice moves the order on, and customers only ever see its number and link', async () => {
   await api.admin('PUT', '/settings', { plans: PLANS, payment: { zelle: '(323) 555-0100', zelleName: 'Tabli' } })
   const b = await signUp(api, 'ana@taco.example')
   const order = await b.call('POST', '/api/portal/orders', { plan: 'Standard', oneTime: 500, monthly: 40, agree: true, agreeOffline: true, design: 'Modern', phone: '(323) 555-0100' })
@@ -104,11 +104,17 @@ test('emailing an order’s invoice moves the order on, and customers never see 
   assert.equal((await post(`/leads/${id}/wave/${orders[0].id}`)).status, 201)
   assert.match(wave.invoices.at(-1).memo, /Zelle to \(323\) 555-0100/)
   assert.equal((await record(id)).orders[0].status, 'awaiting_invoice')
+  const seen = async () => (await b.call('GET', '/api/portal')).body
+  assert.deepEqual((await seen()).client.waveInvoices, {}) // not sent yet
+  assert.equal((await b.call('GET', `/api/portal/invoices/${orders[0].id}/pdf`)).status, 404)
   assert.equal((await post(`/leads/${id}/wave/${orders[0].id}/send`)).status, 200)
   const after = (await record(id)).orders[0]
   assert.match(after.termsDate, /20\d\d$/)
   assert.deepEqual([after.status, after.invoiceNumber], ['awaiting_payment', wave.invoices.at(-1).invoiceNumber])
-  assert.ok(!JSON.stringify((await b.call('GET', '/api/portal')).body).includes('wave'))
+  const { number, url } = (await record(id)).waveInvoices[orders[0].id]
+  const { waveInvoices, ...rest } = (await seen()).client
+  assert.deepEqual(waveInvoices, { [orders[0].id]: { key: orders[0].id, number, url } })
+  assert.ok(!/wave/i.test(JSON.stringify(rest)))
 })
 
 test('with several businesses you choose one', async () => {
@@ -145,4 +151,30 @@ test('websites have their own names', async () => {
   assert.equal((await api.admin('PATCH', `/leads/${body.id}`, { siteName: 'x'.repeat(121) })).status, 400)
   assert.equal((await post('/leads', { business: 'Only a Business' })).status, 201)
   assert.equal((await post('/leads', { name: ' ', business: ' ' })).status, 400)
+})
+
+test('a client can get the PDF of their own invoices, without seeing how Wave is set up', async () => {
+  process.env.WAVE_TOKEN = 'good'
+  wave.fail = null
+  const ana = await signUp(api, 'pdf@example.com')
+  const bo = await signUp(api, 'nosy@example.com')
+  const { id } = (await api.admin('GET', '/leads')).body.leads.find((l) => l.email === 'pdf@example.com')
+  await api.admin('PATCH', `/leads/${id}`, { status: 'won', plan: 'Standard', buildFee: 500, monthlyFee: 40 })
+  assert.equal((await ana.call('GET', '/api/portal/invoices/build/pdf')).status, 404) // not made yet
+  const { number, url } = (await post(`/leads/${id}/wave/build`, BUILD)).body
+  const { client } = (await ana.call('GET', '/api/portal')).body
+  assert.deepEqual(client.waveInvoices, { build: { key: 'build', number, url } })
+  const get = (b, key = 'build') => fetch(`${api.base}/api/portal/invoices/${key}/pdf?website=${id}`, { headers: { cookie: [...b.jar].map(([n, c]) => `${n}=${c.value}`).join('; ') } })
+  const res = await get(ana)
+  assert.equal(res.headers.get('content-type'), 'application/pdf')
+  assert.match(await res.text(), /^%PDF-/)
+  assert.equal(wave.pdfAuth, undefined) // your token never leaves for the file's address
+  assert.equal((await get(bo)).status, 404)
+  assert.equal((await get(ana, 'constructor')).status, 404)
+  assert.equal((await fetch(`${api.base}/api/portal/invoices/build/pdf`)).status, 401)
+  wave.noPdf = true
+  const failed = await get(ana)
+  assert.equal(failed.status, 502)
+  assert.doesNotMatch((await failed.json()).error, /Wave|token|Settings/)
+  wave.noPdf = false
 })

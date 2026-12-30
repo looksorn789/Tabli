@@ -130,6 +130,12 @@ test('live status moves are kept in order, newest last', async () => {
     ['building', 'review'],
   )
   assert.equal(lead.progress[1].note, 'Have a look at the preview link')
+  // The stage it's already at isn't a new step; only its note changes.
+  const [, before] = lead.progress
+  assert.equal((await move({ stage: 'review' })).status, 201)
+  assert.equal((await move({ stage: 'review', note: 'The new link works' })).status, 201)
+  const { progress } = (await (await admin('/leads')).json()).leads.find((l) => l.id === id)
+  assert.deepEqual(progress.slice(1), [{ ...before, note: 'The new link works' }])
   assert.equal((await move({ stage: 'partying' })).status, 400)
   assert.equal((await move({ stage: 'live', note: 'x'.repeat(1001) })).status, 400)
   assert.equal((await admin('/leads/nope/progress', { method: 'POST', body: JSON.stringify({ stage: 'live' }) })).status, 404)

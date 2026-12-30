@@ -1,8 +1,8 @@
 import express from 'express'
 import { deleteAccount } from './accounts.js'
-import { dayOf, today } from './billing.js'
+import { dayOf, oneEach, today } from './billing.js'
 import { deleteChat, listChats, readChat, sendChat } from './chat.js'
-import { deleteFile, deleteFiles, fileLink, listFiles, localFiles } from './files.js'
+import { deleteFile, deleteFiles, fileLink, listFiles, localFiles, pictureLinks, startPicture } from './files.js'
 import { requireAdmin } from './admin.js'
 import { auth } from './auth/routes.js'
 import {
@@ -35,7 +35,7 @@ import { notifyNewLead } from './notify.js'
 import { cancelOrder, cancelSubscription, invoiceOrder, keepSubscription, payOrder, reconcileOrder } from './orders.js'
 import { portal } from './portal.js'
 import { canPreview } from './preview.js'
-import { addWebsite, forgetWebsites, listEveryone } from './websites.js'
+import { addPicture, addWebsite, arrangePictures, forgetWebsites, listEveryone } from './websites.js'
 import { chooseBusiness, forgetInvoice, makeInvoice, sendInvoice, waveStatus } from './wave.js'
 import { getSections, saveSections } from './sections.js'
 import { getSettings, parseSettings, saveSettings } from './settings.js'
@@ -146,6 +146,25 @@ app.get('/api/admin/leads/:id/preview', requireAdmin, async (req, res) => {
   res.json({ ok: await canPreview(lead.domain) })
 })
 
+// The pictures on that card, shown one below the other after the real landing page.
+app.get('/api/admin/leads/:id/pictures', requireAdmin, async (req, res) => {
+  const lead = await getLead(req.params.id)
+  if (!lead) return notFound(res)
+  res.json({ pictures: await pictureLinks(lead) })
+})
+app.post('/api/admin/leads/:id/pictures', requireAdmin, async (req, res) => {
+  if (!(await getLead(req.params.id))) return notFound(res)
+  res.status(201).json(await startPicture(req.params.id, req.body))
+})
+app.post('/api/admin/leads/:id/pictures/:file/done', requireAdmin, async (req, res) => {
+  if (!(await addPicture(req.params.id, req.params.file))) return notFound(res)
+  res.json({ ok: true })
+})
+app.put('/api/admin/leads/:id/pictures', requireAdmin, async (req, res) => {
+  if (!(await arrangePictures(req.params.id, req.body?.ids))) return notFound(res)
+  res.json({ ok: true })
+})
+
 // Invoices in Wave (see wave.js). `invoice` is one of a website's invoices, or an order's number.
 app.get('/api/admin/wave', requireAdmin, async (req, res) => res.json(await waveStatus()))
 app.put('/api/admin/wave', requireAdmin, async (req, res) => res.json(await chooseBusiness(req.body)))
@@ -252,7 +271,7 @@ app.post('/api/admin/leads/:id/progress', requireAdmin, async (req, res) => {
   const { entry, error } = parseProgress(req.body)
   if (error) return res.status(400).json({ error })
   const found = await editLead(req.params.id, (lead) => ({
-    progress: [...(lead.progress ?? []), entry],
+    progress: oneEach([...(lead.progress ?? []), entry]),
     // Launching starts monthly billing for managed clients (see billing.js).
     ...(entry.stage === 'live' && { siteStatus: 'live', ...(!lead.launchedOn && { launchedOn: today() }) }),
   }))

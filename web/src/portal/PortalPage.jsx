@@ -1,36 +1,43 @@
 import { TERMS_DATE } from '../../../api/src/billing.js'
 import { useCallback, useEffect, useState } from 'react'
-import { CreditCard, LayoutDashboard, LifeBuoy, LogOut, MessageCircle, PanelsTopLeft } from 'lucide-react'
+import { ArrowRight, Globe, House, LifeBuoy, MessageCircle, Zap } from 'lucide-react'
 import Logo from '../components/Logo.jsx'
-import ThemeToggle from '../components/ThemeToggle.jsx'
 import { auth, portal } from './api.js'
 import Chat from './Chat.jsx'
+import { AccountMenu, NeedsBell } from './Menus.jsx'
 import Overview from './Overview.jsx'
-import Subscription from './Subscription.jsx'
 import Support from './Support.jsx'
 import TermsPrompt from './TermsPrompt.jsx'
+import { UploadWindow, useUploader } from './uploading.jsx'
 import Website from './Website.jsx'
 import Welcome from './Welcome.jsx'
 import { siteName } from '../admin/shared.js'
+import { ofSite } from './site.jsx'
 
 const TABS = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, view: Overview },
-  { id: 'website', label: 'My Website', short: 'Website', icon: PanelsTopLeft, view: Website },
-  { id: 'subscription', label: 'My Subscription', short: 'Subscription', icon: CreditCard, view: Subscription },
+  { id: 'overview', label: 'Overview', icon: House, view: Overview },
+  { id: 'website', label: 'My Website', short: 'Website', icon: Globe, view: Website },
   { id: 'chat', label: 'Chat', icon: MessageCircle, view: Chat },
   { id: 'support', label: 'Support', icon: LifeBuoy, view: Support },
 ]
-// The address remembers the tab, and an open ticket: /portal#support/<id>
+// The address remembers the tab, and what's open in it: /portal#support/<ticket>, /portal#website/<website>/subscription,
+// /portal#website/<website>/files/<folder>/<folder in it>
 const readHash = () => {
-  const [tab, id] = location.hash.slice(1).split('/')
-  return { tab: TABS.some((t) => t.id === tab) ? tab : 'overview', id: id || null }
+  const [tab, id, section, ...rest] = location.hash.slice(1).split('/')
+  if (tab === 'subscription') return { tab: 'website', id: id || null, section: 'subscription', path: '' } // it had its own tab once
+  let path = ''
+  try {
+    path = rest.map(decodeURIComponent).join('/')
+  } catch {
+    // not an address we made
+  }
+  return { tab: TABS.some((t) => t.id === tab) ? tab : 'overview', id: id || null, section: section || null, path }
 }
 
 export default function PortalPage() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [route, setRoute] = useState(readHash)
-  const [siteId, setSiteId] = useState(null) // which website they're looking at, if they have several
 
   const load = useCallback(async () => {
     try {
@@ -46,7 +53,10 @@ export default function PortalPage() {
   useEffect(() => {
     load()
     const refresh = () => document.visibilityState === 'visible' && load()
-    const onHash = () => setRoute(readHash())
+    const onHash = () => {
+      setRoute(readHash())
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
     const timer = setInterval(refresh, 60_000)
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('hashchange', onHash)
@@ -61,7 +71,7 @@ export default function PortalPage() {
     location.hash = id ? `${tab}/${id}` : tab
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
-  const site = data && (data.websites.find((w) => w.id === siteId) ?? data.websites[0])
+  const site = data && (data.websites.find((w) => w.id === route.id) ?? data.websites[0])
   // Every change answers with everything as it is now.
   async function save(path, method, body) {
     try {
@@ -73,6 +83,7 @@ export default function PortalPage() {
       throw err
     }
   }
+  const uploader = useUploader((file) => setData((d) => ({ ...d, files: [file, ...d.files.filter((f) => f.id !== file.id)] })))
   const onChatRead = useCallback(() => setData((d) => (d?.chatUnread ? { ...d, chatUnread: false } : d)), [])
   async function logOut() {
     try {
@@ -102,31 +113,76 @@ export default function PortalPage() {
 
   if (data.client.needsDetails) return <Welcome account={data.account} save={save} logOut={logOut} />
 
-  // Each tab shows one website: `client` is that one's plan, and `siteTickets` its requests.
-  const shown = { ...data, client: site, siteTickets: data.tickets.filter((t) => (t.siteId ?? data.client.id) === site.id) }
+  // My Website shows one website: `client` is that one's plan, with its `siteTickets`. The other tabs show everything.
+  const shown = route.tab === 'website' ? { ...data, client: site, siteTickets: ofSite(data, site).siteTickets } : data
   const View = TABS.find((t) => t.id === route.tab).view
+  // Chat is exactly as tall as the window, so only the messages scroll. So are the cards of several websites.
+  const still = route.tab === 'chat' || (route.tab === 'website' && data.websites.length > 1 && !data.websites.some((w) => w.id === route.id))
   const waiting = data.tickets.filter((t) => t.status === 'waiting').length
   return (
-    <div className="mx-auto min-h-svh max-w-5xl px-4 pb-16 sm:px-6">
-      <header className="flex h-20 items-center justify-between gap-4">
+    <div className={`portal bg-bg px-4 text-fg sm:px-6 lg:pr-8 lg:pl-72 xl:pr-10 xl:pl-74 ${still ? 'flex h-svh flex-col pb-4' : 'min-h-svh pb-16'}`}>
+      {/* Wide screens: everything is in a bar on the left, so the page can use the full width. */}
+      <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col overflow-y-auto border-r border-line bg-surface/60 px-4 py-7 lg:flex">
+        <div className="px-3">
+          <Logo />
+        </div>
+        <nav aria-label="Your account" className="mt-8 flex flex-col gap-1">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <div key={id}>
+              <a
+                href={`#${id}`}
+                aria-current={route.tab === id ? 'page' : undefined}
+                className={`flex h-12 items-center gap-3.5 rounded-xl border px-3 text-[15px] font-medium transition ${route.tab === id ? 'border-accent/30 bg-gradient-to-r from-accent/30 to-accent/10 text-fg' : 'border-transparent text-muted hover:bg-surface-2/60 hover:text-fg'}`}
+              >
+                <Icon className={`size-5 ${route.tab === id ? 'text-accent' : ''}`} />
+                <span className="flex-1">{label}</span>
+                {id === 'chat' && data.chatUnread && route.tab !== 'chat' && <span className="size-2 rounded-full bg-accent" role="img" aria-label="New messages" />}
+                {id === 'support' && waiting > 0 && (
+                  <span className="rounded-full bg-accent px-2 text-xs leading-5 font-semibold text-white" aria-label={`${waiting} waiting for your reply`}>
+                    {waiting}
+                  </span>
+                )}
+              </a>
+              {id === 'website' && data.websites.length > 1 && route.tab === 'website' && (
+                <div className="mt-1 flex max-h-60 flex-col overflow-y-auto">
+                  {data.websites.map((w) => (
+                    <a key={w.id} href={`#website/${w.id}`} aria-current={route.id === w.id ? 'page' : undefined} className={`truncate rounded-lg py-2 pr-3 pl-11 text-sm transition ${route.id === w.id ? 'font-medium text-fg' : 'text-muted hover:text-fg'}`}>
+                      {siteName(w)}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </nav>
+        <div className="mt-auto flex flex-col gap-4 pt-8">
+          <div className="rounded-2xl border border-accent/30 bg-gradient-to-br from-accent/20 to-accent/5 p-4 [@media(max-height:680px)]:hidden">
+            <Zap className="size-6 text-accent" />
+            <p className="mt-2 font-semibold">Need help?</p>
+            <p className="mt-1 text-sm text-muted">Our team is here to assist you.</p>
+            <a href="#support/new" className="mt-3 flex h-10 items-center justify-center gap-2 rounded-xl border border-accent/40 bg-accent/10 text-sm font-medium transition hover:bg-accent/20">
+              Contact Support <ArrowRight className="size-4" />
+            </a>
+          </div>
+          <AccountMenu data={data} logOut={logOut} wide />
+        </div>
+      </aside>
+
+      <header className="flex h-20 shrink-0 items-center justify-between gap-4 lg:hidden">
         <Logo />
-        <div className="flex items-center gap-5">
-          <span className="hidden sm:block">
-            <ThemeToggle />
-          </span>
-          <button type="button" onClick={logOut} className="inline-flex h-10 items-center gap-2 text-sm font-medium text-muted hover:text-fg">
-            <LogOut className="size-4" /> Log out
-          </button>
+        <div className="flex items-center gap-3">
+          <NeedsBell data={data} />
+          <AccountMenu data={data} logOut={logOut} />
         </div>
       </header>
 
-      <nav aria-label="Your account" className="-mx-4 grid grid-cols-5 border-b border-line px-1 sm:mx-0 sm:flex sm:gap-1 sm:px-0">
+      <nav aria-label="Your account" className="-mx-4 grid shrink-0 grid-cols-4 border-b border-line px-1 sm:mx-0 sm:flex sm:gap-1 sm:px-0 lg:hidden">
         {TABS.map(({ id, label, short, icon: Icon }) => (
           <a
             key={id}
             href={`#${id}`}
             aria-current={route.tab === id ? 'page' : undefined}
-            className={`relative -mb-px flex flex-col items-center gap-1 border-b-2 py-2.5 text-[11px] font-medium transition sm:flex-row sm:gap-2 sm:px-3 sm:py-3.5 sm:text-[15px] md:px-4 ${
+            className={`relative -mb-px flex flex-col items-center gap-1 border-b-2 py-2.5 text-[11px] font-medium transition sm:flex-row sm:gap-2 sm:px-2.5 sm:py-3.5 sm:text-sm md:px-4 md:text-[15px] ${
               route.tab === id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
             }`}
           >
@@ -143,7 +199,7 @@ export default function PortalPage() {
         ))}
       </nav>
 
-      <main className="pt-8">
+      <main className={`mx-auto w-full max-w-[100rem] pt-5 sm:pt-8 lg:pt-10 ${still ? 'flex min-h-0 flex-1 flex-col' : ''}`}>
         {error && (
           <p role="alert" className="mb-6 rounded-xl border border-red-400/30 bg-red-400/5 px-4 py-3 text-sm text-red-400">
             {error}
@@ -155,23 +211,9 @@ export default function PortalPage() {
             setData(await portal(`/terms?website=${w.id}`, 'POST', { agree: true, understand: true, termsDate: TERMS_DATE, plan: w.plan, buildFee: w.buildFee, monthlyFee: w.monthlyFee }))
           }
         />
-        {data.websites.length > 1 && ['overview', 'website', 'subscription'].includes(route.tab) && (
-          <div role="group" aria-label="Your websites" className="mb-6 flex flex-wrap gap-2">
-            {data.websites.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                aria-pressed={w === site}
-                onClick={() => setSiteId(w.id)}
-                className={`h-10 max-w-full truncate rounded-xl px-4 text-sm font-medium transition ${w === site ? 'bg-invert text-invert-fg' : 'bg-surface text-fg/80 hover:text-fg'}`}
-              >
-                {siteName(w)}
-              </button>
-            ))}
-          </div>
-        )}
-        <View key={`${route.tab} ${site.id}`} data={shown} go={go} save={save} id={route.id} onChatRead={onChatRead} />
+        <View key={`${route.tab} ${route.tab === 'website' ? route.id : route.tab === 'overview' ? '' : site.id}`} data={shown} logOut={logOut} go={go} save={save} id={route.id} section={route.section} path={route.path} uploader={uploader} onChatRead={onChatRead} />
       </main>
+      <UploadWindow uploader={uploader} />
     </div>
   )
 }

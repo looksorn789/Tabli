@@ -1,6 +1,6 @@
 // Calls the API as the logged-in customer. The login itself is in cookies this code can't see.
 
-async function send(path, method, body) {
+async function send(path, method, body, file) {
   let res
   try {
     res = await fetch(path, {
@@ -12,23 +12,26 @@ async function send(path, method, body) {
   } catch {
     throw Object.assign(new Error("Couldn't reach the server. Check your connection and try again."), { status: 0 })
   }
+  if (file && res.ok) return res.blob()
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { status: res.status, code: data.code })
+  // `busy`: AWS turned it away for a moment, so trying again soon works.
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { status: res.status, code: data.code, busy: !data.error && [429, 503].includes(res.status) })
   return data
 }
 
 export const auth = (path, body) => send(`/api/auth/${path}`, body === undefined ? 'GET' : 'POST', body)
 
 let refreshing // several requests can find the login expired together; they share one refresh
-export async function portal(path = '', method = 'GET', body) {
+// With `file`, the answer is a file instead of data.
+export async function portal(path = '', method = 'GET', body, file) {
   try {
-    return await send(`/api/portal${path}`, method, body)
+    return await send(`/api/portal${path}`, method, body, file)
   } catch (err) {
     if (err.code !== 'LOGGED_OUT') throw err
     refreshing ??= auth('refresh', {}).finally(() => {
       refreshing = null
     })
     await refreshing
-    return send(`/api/portal${path}`, method, body)
+    return send(`/api/portal${path}`, method, body, file)
   }
 }
