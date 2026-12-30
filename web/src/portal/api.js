@@ -19,13 +19,44 @@ async function send(path, method, body, file) {
   return data
 }
 
-export const auth = (path, body) => send(`/api/auth/${path}`, body === undefined ? 'GET' : 'POST', body)
+// The login cookies can't be read here, so this remembers that someone is signed in. It only decides what the header's
+// button says: if the login has ended, the portal still sends them to log in.
+const SIGNED_IN = 'tabli-signed-in'
+export function isSignedIn() {
+  try {
+    return localStorage.getItem(SIGNED_IN) === '1'
+  } catch {
+    return false // storage is blocked
+  }
+}
+function rememberSignedIn(yes) {
+  try {
+    if (yes) localStorage.setItem(SIGNED_IN, '1')
+    else localStorage.removeItem(SIGNED_IN)
+  } catch {
+    // Storage is blocked: the header keeps saying "Sign up".
+  }
+}
+
+export async function auth(path, body) {
+  try {
+    const data = await send(`/api/auth/${path}`, body === undefined ? 'GET' : 'POST', body)
+    if (path === 'logout') rememberSignedIn(false)
+    else if (data.next === 'portal' || path === 'refresh') rememberSignedIn(true)
+    return data
+  } catch (err) {
+    if (err.code === 'LOGGED_OUT') rememberSignedIn(false)
+    throw err
+  }
+}
 
 let refreshing // several requests can find the login expired together; they share one refresh
 // With `file`, the answer is a file instead of data.
 export async function portal(path = '', method = 'GET', body, file) {
   try {
-    return await send(`/api/portal${path}`, method, body, file)
+    const data = await send(`/api/portal${path}`, method, body, file)
+    rememberSignedIn(true) // also after signing in with Google or Facebook
+    return data
   } catch (err) {
     if (err.code !== 'LOGGED_OUT') throw err
     refreshing ??= auth('refresh', {}).finally(() => {
