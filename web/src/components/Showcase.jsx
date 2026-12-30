@@ -101,12 +101,12 @@ function ProjectCard({ project, duplicate, onOpen }) {
       <figure
         className={`group relative h-[240px] w-[85vw] overflow-hidden rounded-3xl border sm:h-[380px] sm:w-[640px] ${
           project.framed
-            ? 'border-transparent bg-gradient-to-br from-zinc-400 via-zinc-700 to-zinc-500 p-8 sm:p-14'
+            ? 'flex items-center border-transparent bg-gradient-to-br from-zinc-400 via-zinc-700 to-zinc-500 p-5 sm:p-10'
             : 'border-line bg-surface'
         }`}
       >
         {project.framed ? (
-          <div className="size-full overflow-hidden rounded-xl border border-white/10 bg-bg shadow-2xl">{page}</div>
+          <div className="aspect-[1600/760] w-full overflow-hidden rounded-xl border border-white/10 bg-bg shadow-2xl">{page}</div>
         ) : (
           page
         )}

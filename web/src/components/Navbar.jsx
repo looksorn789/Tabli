@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Menu, X } from 'lucide-react'
 import { nav, site } from '../config.js'
+import { isSignedIn } from '../portal/api.js'
 import Logo from './Logo.jsx'
 import PrimaryButton from './PrimaryButton.jsx'
 
@@ -33,6 +34,7 @@ export default function Navbar({ onStart }) {
   const home = Boolean(onStart)
   const active = useActiveSection(home ? ['top', ...nav.map((n) => n.id)] : [])
   const [menuOpen, setMenuOpen] = useState(false)
+  const account = isSignedIn() ? { href: '/portal', label: 'Dashboard' } : { href: '/signup', label: 'Sign up' }
   const href = (id) => (home ? `#${id}` : `/#${id}`)
   const start = home ? { onClick: onStart } : { href: '/#start' }
 
@@ -63,10 +65,10 @@ export default function Navbar({ onStart }) {
           {/* The narrowest phones have no room for it here, so it's in the menu instead. */}
           {site.showSignUp && (
             <a
-              href="/signup"
+              href={account.href}
               className={`hidden h-10 items-center rounded-xl px-4 text-[15px] whitespace-nowrap shadow-[0_0_18px_rgb(168_85_247/0.35)] hover:-translate-y-0.5 min-[380px]:inline-flex ${rainbow}`}
             >
-              Sign up
+              {account.label}
             </a>
           )}
           <PrimaryButton size="sm" className="whitespace-nowrap" {...start}>
@@ -102,8 +104,8 @@ export default function Navbar({ onStart }) {
             </a>
           ))}
           {site.showSignUp && (
-            <a href="/signup" className={`mx-2 my-2 rounded-xl py-3 text-center text-[17px] min-[380px]:hidden ${rainbow}`}>
-              Sign up
+            <a href={account.href} className={`mx-2 my-2 rounded-xl py-3 text-center text-[17px] min-[380px]:hidden ${rainbow}`}>
+              {account.label}
             </a>
           )}
         </nav>
